@@ -57,7 +57,7 @@ async function menu(id) {
     id,
     "🎮 KAVXY GAME SHOP\n\n" +
     "မင်္ဂလာပါ။ Kavxy မှ ကြိုဆိုပါတယ်။\n\n" +
-    "ဝယ်ယူလိုသော Game ကို ရွေးချယ်ပါ။\n\n" +
+    "Game ရွေးချယ်ပါ။\n\n" +
     "🧪 Demo Mode",
     [
       [{ text: "💎 Mobile Legends", callback_data: "ML" }],
@@ -67,31 +67,33 @@ async function menu(id) {
   );
 }
 
-async function confirmOrder(id, state) {
+function details(order) {
+  return (
+    `🆔 Order ID: ${order.orderId}\n` +
+    `🎮 Game: ${games[order.game].name}\n` +
+    `📦 Package: ${order.package}\n` +
+    `👤 User ID: ${order.userId}\n` +
+    (order.serverId
+      ? `🌐 Server ID: ${order.serverId}\n`
+      : "")
+  );
+}
+
+async function summary(id, state) {
   await send(
     id,
-    "📋 Order Confirmation\n\n" +
-    `🎮 Game: ${games[state.game].name}\n` +
-    `📦 Package: ${state.package}\n` +
-    `👤 User ID: ${state.userId}\n` +
-    (state.serverId
-      ? `🌐 Server ID: ${state.serverId}\n`
-      : "") +
-    "\nအချက်အလက်များ မှန်ကန်ပါသလား?\n" +
-    "🧪 Demo Order Only",
+    "📋 ORDER SUMMARY\n\n" +
+    details(state) +
+    "\n🧪 Demo Order Only",
     [
-      [
-        {
-          text: "✅ Confirm",
-          callback_data: `CONFIRM_${state.orderId}`
-        }
-      ],
-      [
-        {
-          text: "❌ Cancel",
-          callback_data: "CANCEL"
-        }
-      ]
+      [{
+        text: "📨 Submit Order",
+        callback_data: `SUBMIT_${state.orderId}`
+      }],
+      [{
+        text: "❌ Cancel Order",
+        callback_data: "CANCEL"
+      }]
     ]
   );
 }
@@ -99,7 +101,7 @@ async function confirmOrder(id, state) {
 export default async function (request) {
 
   if (request.method === "GET") {
-    return new Response("Kavxy Bot V2 is online");
+    return new Response("Kavxy Bot V3 is online");
   }
 
   if (request.method !== "POST") {
@@ -108,7 +110,7 @@ export default async function (request) {
     });
   }
 
-  if (!TOKEN || !SECRET) {
+  if (!TOKEN || !SECRET || !ADMIN) {
     return new Response("Missing configuration", {
       status: 503
     });
@@ -125,18 +127,18 @@ export default async function (request) {
   }
 
   try {
+
     const sessions = getStore({
-      name: "kavxy-sessions",
+      name: "kavxy-v3-sessions",
       consistency: "strong"
     });
 
     const orders = getStore({
-      name: "kavxy-orders",
+      name: "kavxy-v3-orders",
       consistency: "strong"
     });
 
     const update = await request.json();
-
     const msg = update.message;
     const cb = update.callback_query;
 
@@ -159,7 +161,7 @@ export default async function (request) {
 
       if (text === "/cancel") {
         await sessions.delete(key);
-        await send(id, "❌ Order cancelled.");
+        await send(id, "❌ Draft cancelled.");
         await menu(id);
         return new Response("OK");
       }
@@ -176,42 +178,45 @@ export default async function (request) {
       if (state.step === "USER_ID") {
 
         if (!/^\d{3,20}$/.test(text)) {
-          await send(id, "⚠️ မှန်ကန်သော Game User ID ထည့်ပါ။");
+          await send(id, "⚠️ Game User ID ပြန်ထည့်ပါ။");
           return new Response("OK");
         }
 
         state.userId = text;
 
         if (state.game === "ML") {
+
           state.step = "SERVER_ID";
           await sessions.setJSON(key, state);
 
           await send(
             id,
-            "🌐 Server ID ထည့်ပါ။\n\nဥပမာ - 1234"
+            "🌐 Server ID ထည့်ပါ။\nဥပမာ - 1234"
           );
 
         } else {
-          state.step = "CONFIRM";
+
+          state.step = "SUBMIT";
           await sessions.setJSON(key, state);
-          await confirmOrder(id, state);
+          await summary(id, state);
         }
 
       } else if (state.step === "SERVER_ID") {
 
         if (!/^\d{1,10}$/.test(text)) {
-          await send(id, "⚠️ မှန်ကန်သော Server ID ထည့်ပါ။");
+          await send(id, "⚠️ Server ID ပြန်ထည့်ပါ။");
           return new Response("OK");
         }
 
         state.serverId = text;
-        state.step = "CONFIRM";
+        state.step = "SUBMIT";
 
         await sessions.setJSON(key, state);
-        await confirmOrder(id, state);
+        await summary(id, state);
 
-      } else if (state.step === "CONFIRM") {
-        await confirmOrder(id, state);
+      } else if (state.step === "SUBMIT") {
+
+        await summary(id, state);
       }
     }
 
@@ -220,6 +225,99 @@ export default async function (request) {
       const id = cb.message.chat.id;
       const key = String(id);
       const data = cb.data || "";
+
+      // ADMIN APPROVAL SECURITY
+
+      if (
+        data.startsWith("APPROVE_") ||
+        data.startsWith("REJECT_")
+      ) {
+
+        if (
+          String(cb.from.id) !== String(ADMIN) ||
+          String(id) !== String(ADMIN)
+        ) {
+
+          await api("answerCallbackQuery", {
+            callback_query_id: cb.id,
+            text: "Admin access only",
+            show_alert: true
+          });
+
+          return new Response("OK");
+        }
+
+        await api("answerCallbackQuery", {
+          callback_query_id: cb.id
+        });
+
+        const orderId = data.split("_")[1];
+
+        const order = await orders.get(orderId, {
+          type: "json"
+        });
+
+        if (!order || order.status !== "PENDING") {
+
+          await send(
+            id,
+            "⚠️ Order already processed or not found."
+          );
+
+          return new Response("OK");
+        }
+
+        const approved = data.startsWith("APPROVE_");
+
+        order.status = approved
+          ? "CONFIRMED"
+          : "REJECTED";
+
+        order.updatedAt = new Date().toISOString();
+
+        await orders.setJSON(orderId, order);
+
+        const result =
+          (approved
+            ? "✅ ORDER CONFIRMED\n\n"
+            : "❌ ORDER REJECTED\n\n") +
+          details(order) +
+          `\nStatus: ${order.status}\n` +
+          "🧪 Demo only";
+
+        try {
+          await api("editMessageText", {
+            chat_id: id,
+            message_id: cb.message.message_id,
+            text: result,
+            reply_markup: {
+              inline_keyboard: []
+            }
+          });
+        } catch {
+          await send(id, result);
+        }
+
+        try {
+          await send(
+            order.customerId,
+            result +
+            (approved
+              ? "\n\nAdmin မှ အတည်ပြုပြီးပါပြီ။"
+              : "\n\nAdmin မှ ငြင်းပယ်လိုက်ပါသည်။"),
+            [
+              [{
+                text: "🏠 Main Menu",
+                callback_data: "HOME"
+              }]
+            ]
+          );
+        } catch {
+          await send(id, "Customer notification failed.");
+        }
+
+        return new Response("OK");
+      }
 
       await api("answerCallbackQuery", {
         callback_query_id: cb.id
@@ -230,7 +328,7 @@ export default async function (request) {
         await sessions.delete(key);
 
         if (data === "CANCEL") {
-          await send(id, "❌ Order cancelled.");
+          await send(id, "❌ Draft cancelled.");
         }
 
         await menu(id);
@@ -251,12 +349,10 @@ export default async function (request) {
                 callback_data: `ORDER_${data}_${i}`
               }
             ]),
-            [
-              {
-                text: "⬅ Back",
-                callback_data: "HOME"
-              }
-            ]
+            [{
+              text: "⬅ Back",
+              callback_data: "HOME"
+            }]
           ]
         );
 
@@ -272,10 +368,10 @@ export default async function (request) {
         }
 
         const state = {
+          orderId: `KX-${update.update_id}`,
           game,
           package: games[game].items[Number(index)],
-          step: "USER_ID",
-          orderId: `KX-${update.update_id}`
+          step: "USER_ID"
         };
 
         await sessions.setJSON(key, state);
@@ -283,19 +379,17 @@ export default async function (request) {
         await send(
           id,
           "👤 Game User ID ထည့်ပါ။\n\n" +
-          "ဥပမာ - 123456789\n\n" +
+          "ဥပမာ - 123456789\n" +
           "စမ်းသပ်ရန် ID အတုသာ အသုံးပြုပါ။",
           [
-            [
-              {
-                text: "❌ Cancel",
-                callback_data: "CANCEL"
-              }
-            ]
+            [{
+              text: "❌ Cancel",
+              callback_data: "CANCEL"
+            }]
           ]
         );
 
-      } else if (data.startsWith("CONFIRM_")) {
+      } else if (data.startsWith("SUBMIT_")) {
 
         const state = await sessions.get(key, {
           type: "json"
@@ -303,8 +397,8 @@ export default async function (request) {
 
         if (
           !state ||
-          state.step !== "CONFIRM" ||
-          data !== `CONFIRM_${state.orderId}`
+          state.step !== "SUBMIT" ||
+          data !== `SUBMIT_${state.orderId}`
         ) {
           await send(id, "⚠️ Order expired.");
           return new Response("OK");
@@ -316,57 +410,66 @@ export default async function (request) {
         );
 
         if (existing) {
-          await sessions.delete(key);
-          await send(id, "ℹ️ Order already saved.");
+          await send(id, "Order already submitted.");
           return new Response("OK");
         }
 
         const order = {
           orderId: state.orderId,
-          game: games[state.game].name,
+          customerId: id,
+          game: state.game,
           package: state.package,
           userId: state.userId,
           serverId: state.serverId || null,
-          status: "DEMO",
+          status: "PENDING",
           createdAt: new Date().toISOString()
         };
 
         await orders.setJSON(order.orderId, order);
+
         await sessions.delete(key);
 
-        const receipt =
-          "🧪 KAVXY DEMO ORDER\n\n" +
-          `🆔 Order ID: ${order.orderId}\n` +
-          `🎮 Game: ${order.game}\n` +
-          `📦 Package: ${order.package}\n` +
-          `👤 User ID: ${order.userId}\n` +
-          (order.serverId
-            ? `🌐 Server ID: ${order.serverId}\n`
-            : "") +
-          "\n📋 Status: Demo only\n" +
-          "ငွေပေးချေရန် မလိုအပ်ပါ။";
+        try {
+          await send(
+            ADMIN,
+            "🔔 NEW DEMO ORDER\n\n" +
+            details(order) +
+            "\n⏳ Status: PENDING",
+            [
+              [
+                {
+                  text: "✅ Confirm",
+                  callback_data: `APPROVE_${order.orderId}`
+                },
+                {
+                  text: "❌ Reject",
+                  callback_data: `REJECT_${order.orderId}`
+                }
+              ]
+            ]
+          );
+        } catch {
+          console.error("Admin notification failed");
 
-        if (ADMIN) {
-          try {
-            await send(
-              ADMIN,
-              "🔔 NEW DEMO ORDER\n\n" + receipt
-            );
-          } catch {
-            console.error("Admin notification failed");
-          }
+          await send(
+            id,
+            "Order saved, but admin notification failed."
+          );
+
+          return new Response("OK");
         }
 
         await send(
           id,
-          "✅ Demo Order Saved!\n\n" + receipt,
+          "📨 ORDER SUBMITTED\n\n" +
+          details(order) +
+          "\n⏳ Status: PENDING\n\n" +
+          "Admin အတည်ပြုချက်ကို စောင့်ဆိုင်းပေးပါ။",
           [
-            [
-              {
-                text: "🏠 Main Menu",
-                callback_data: "HOME"
-              }
-            ]
+            [{
+              text: "🏠 Main Menu",
+              callback_data: "HOME"
+            }]
           ]
         );
       }
@@ -375,11 +478,12 @@ export default async function (request) {
     return new Response("OK");
 
   } catch (error) {
+
     console.error("Bot error:", error.name);
 
     return new Response("Bot error", {
       status: 500
     });
   }
-        }
-          
+  }
+            
