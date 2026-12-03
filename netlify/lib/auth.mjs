@@ -6,7 +6,8 @@ import {
 
 export function verifyTelegramUser(initData) {
 
-  const token = process.env.9089260826:AAGaoHNaQpcGce9h6gmDsb21drk5ft7Zws0;
+  
+const token = process.env.BOT_TOKEN;
 
   if (!token) {
     throw new Error("Server configuration missing");
