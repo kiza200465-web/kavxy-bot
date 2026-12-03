@@ -1,9 +1,12 @@
+
 import {
   verifyTelegramUser
 } from "../lib/auth.mjs";
 
 import {
-  getOrCreateWallet
+  getOrCreateWallet,
+  getDemoPinStatus,
+  verifyDemoPin
 } from "../lib/wallet.mjs";
 
 function json(data, status = 200) {
@@ -40,7 +43,11 @@ export default async function handler(request) {
     }, 400);
   }
 
-  if (!body || typeof body !== "object") {
+  if (
+    !body ||
+    typeof body !== "object" ||
+    Array.isArray(body)
+  ) {
     return json({
       success: false,
       error: "Invalid request"
@@ -52,17 +59,23 @@ export default async function handler(request) {
   let user;
 
   try {
+
     user = verifyTelegramUser(initData);
+
   } catch {
+
     return json({
       success: false,
       error: "Telegram authentication failed"
     }, 401);
+
   }
 
   try {
 
     switch (action) {
+
+      // CUSTOMER ACCOUNT
 
       case "account": {
 
@@ -84,6 +97,8 @@ export default async function handler(request) {
         });
       }
 
+      // WALLET BALANCE
+
       case "balance": {
 
         const wallet =
@@ -97,6 +112,8 @@ export default async function handler(request) {
         });
       }
 
+      // TRANSACTION HISTORY
+
       case "history": {
 
         const wallet =
@@ -109,6 +126,49 @@ export default async function handler(request) {
           mode: "DEMO"
         });
       }
+
+      // DEMO PIN STATUS
+
+      case "pin_status": {
+
+        const result =
+          await getDemoPinStatus(user.id);
+
+        return json({
+          success: true,
+          ...result
+        });
+      }
+
+      // DEMO PIN VERIFICATION
+
+      case "verify_pin": {
+
+        const { pin } = body;
+
+        if (
+          typeof pin !== "string" ||
+          !/^\d{6}$/.test(pin)
+        ) {
+          return json({
+            success: false,
+            error: "Enter a 6-digit demo PIN"
+          }, 400);
+        }
+
+        const result =
+          await verifyDemoPin(user.id, pin);
+
+        return json({
+          success: true,
+          verified: result.verified,
+          message: result.message,
+          mode: "DEMO",
+          simulationOnly: true
+        });
+      }
+
+      // UNKNOWN ACTION
 
       default:
 
@@ -127,4 +187,3 @@ export default async function handler(request) {
 
   }
 }
-
