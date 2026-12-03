@@ -1,3 +1,4 @@
+
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kavxy-bot",
@@ -7,6 +8,7 @@
     "nodejs_compat"
   ],
   "workers_dev": true,
+  "keep_vars": true,
   "assets": {
     "directory": "./public",
     "binding": "ASSETS"
