@@ -2,11 +2,8 @@
 "use strict";
 
 const tg = window.Telegram?.WebApp;
-
 const API = "/.netlify/functions/payment";
-
 const $ = (id) => document.getElementById(id);
-
 const content = $("content");
 
 let account = null;
@@ -20,7 +17,11 @@ function money(amount) {
   return Number(amount).toLocaleString() + " MMK";
 }
 
-async function api(action) {
+// ==============================
+// BACKEND API
+// ==============================
+
+async function api(action, extra = {}) {
 
   if (!tg?.initData) {
     throw new Error(
@@ -36,6 +37,7 @@ async function api(action) {
     },
 
     body: JSON.stringify({
+      ...extra,
       action,
       initData: tg.initData
     })
@@ -51,6 +53,10 @@ async function api(action) {
 
   return data;
 }
+
+// ==============================
+// PANEL
+// ==============================
 
 function showPanel(title, message) {
 
@@ -87,6 +93,10 @@ function showError(error) {
   panel.appendChild(retry);
 }
 
+// ==============================
+// ACCOUNT
+// ==============================
+
 async function loadAccount() {
 
   account = null;
@@ -115,10 +125,14 @@ async function loadAccount() {
   } catch (error) {
 
     $("balance").textContent = "Unavailable";
-
     showError(error);
+
   }
 }
+
+// ==============================
+// HOME
+// ==============================
 
 function showHome() {
 
@@ -135,11 +149,14 @@ function showHome() {
 
   button.className = "primary-btn";
   button.textContent = "Refresh Balance";
-
   button.onclick = refreshBalance;
 
   panel.appendChild(button);
 }
+
+// ==============================
+// BALANCE
+// ==============================
 
 async function refreshBalance() {
 
@@ -163,6 +180,10 @@ async function refreshBalance() {
     showError(error);
   }
 }
+
+// ==============================
+// TRANSACTION HISTORY
+// ==============================
 
 async function showHistory() {
 
@@ -190,7 +211,8 @@ async function showHistory() {
       const details = document.createElement("div");
 
       const title = document.createElement("strong");
-      title.textContent = tx.type || "Demo transaction";
+      title.textContent =
+        tx.type || "Demo transaction";
 
       const date = document.createElement("p");
 
@@ -220,6 +242,10 @@ async function showHistory() {
   }
 }
 
+// ==============================
+// DEMO TOP UP
+// ==============================
+
 function showTopUp() {
 
   showPanel(
@@ -228,13 +254,214 @@ function showTopUp() {
   );
 }
 
-function showSecurity() {
+// ==============================
+// DEMO PIN KEYPAD
+// ==============================
 
-  showPanel(
-    "Demo PIN Security",
-    "Demo PIN verification is coming soon. Never enter a real banking PIN or OTP."
+async function showSecurity() {
+
+  const panel = showPanel(
+    "Demo PIN Verification",
+    "Use the public test code 123456 only. Never enter a real banking PIN or OTP."
   );
+
+  let pin = "";
+  let busy = false;
+
+  const dots = document.createElement("div");
+  dots.className = "pin-dots";
+
+  const indicators = [];
+
+  for (let i = 0; i < 6; i++) {
+
+    const dot = document.createElement("span");
+
+    dot.className = "pin-dot";
+    dot.textContent = "○";
+
+    indicators.push(dot);
+    dots.appendChild(dot);
+  }
+
+  const status = document.createElement("p");
+
+  status.className = "pin-status";
+  status.textContent = "Checking demo status...";
+  status.setAttribute("aria-live", "polite");
+
+  const keypad = document.createElement("div");
+  keypad.className = "pin-keypad";
+
+  const keys = [
+    "1", "2", "3",
+    "4", "5", "6",
+    "7", "8", "9",
+    "Clear", "0", "⌫"
+  ];
+
+  const buttons = [];
+
+  function updateDots() {
+
+    indicators.forEach((dot, index) => {
+
+      dot.textContent =
+        index < pin.length ? "●" : "○";
+
+      dot.classList.toggle(
+        "filled",
+        index < pin.length
+      );
+    });
+  }
+
+  function setDisabled(value) {
+
+    buttons.forEach(button => {
+      button.disabled = value;
+    });
+  }
+
+  async function verifyPin() {
+
+    if (busy || pin.length !== 6) {
+      return;
+    }
+
+    // Only the documented public demo code
+    // is sent to the server.
+
+    if (pin !== "123456") {
+
+      pin = "";
+      updateDots();
+
+      status.textContent =
+        "Incorrect test code. Use 123456.";
+
+      status.style.color = "#f87171";
+
+      return;
+    }
+
+    busy = true;
+    setDisabled(true);
+
+    status.textContent = "Verifying demo code...";
+    status.style.color = "#94a3b8";
+
+    try {
+
+      const data = await api("verify_pin", {
+        pin: "123456"
+      });
+
+      if (data.verified === true) {
+
+        status.textContent =
+          "✓ Demo verification successful";
+
+        status.style.color = "#22c55e";
+
+      } else {
+
+        status.textContent =
+          "Demo verification failed";
+
+        status.style.color = "#f87171";
+      }
+
+    } catch (error) {
+
+      status.textContent = error.message;
+      status.style.color = "#f87171";
+
+    } finally {
+
+      pin = "";
+      busy = false;
+
+      updateDots();
+      setDisabled(false);
+    }
+  }
+
+  for (const key of keys) {
+
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.className = "pin-key";
+    button.textContent = key;
+    button.disabled = true;
+
+    button.onclick = () => {
+
+      if (busy) return;
+
+      status.textContent = "Enter test code 123456";
+      status.style.color = "#94a3b8";
+
+      if (key === "Clear") {
+
+        pin = "";
+
+      } else if (key === "⌫") {
+
+        pin = pin.slice(0, -1);
+
+      } else if (pin.length < 6) {
+
+        pin += key;
+      }
+
+      updateDots();
+
+      if (pin.length === 6) {
+        verifyPin();
+      }
+    };
+
+    buttons.push(button);
+    keypad.appendChild(button);
+  }
+
+  panel.append(dots, status, keypad);
+
+  const back = document.createElement("button");
+
+  back.className = "primary-btn";
+  back.textContent = "Back to Home";
+  back.onclick = showHome;
+
+  panel.appendChild(back);
+
+  try {
+
+    const data = await api("pin_status");
+
+    if (
+      data.enabled !== true ||
+      data.simulationOnly !== true
+    ) {
+      throw new Error("Demo verification unavailable");
+    }
+
+    status.textContent = "Enter test code 123456";
+
+    setDisabled(false);
+
+  } catch (error) {
+
+    status.textContent = error.message;
+    status.style.color = "#f87171";
+  }
 }
+
+// ==============================
+// PROFILE
+// ==============================
 
 function showProfile() {
 
@@ -265,6 +492,10 @@ function showProfile() {
   }
 }
 
+// ==============================
+// NAVIGATION
+// ==============================
+
 $("topup").onclick = showTopUp;
 $("history").onclick = showHistory;
 $("security").onclick = showSecurity;
@@ -275,3 +506,4 @@ $("transactions").onclick = showHistory;
 $("profile").onclick = showProfile;
 
 loadAccount();
+    
