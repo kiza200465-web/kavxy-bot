@@ -1,5 +1,5 @@
 
-async function telegram(env, method, data) {
+async function telegram(env, method, data = {}) {
   const response = await fetch(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
     {
@@ -111,8 +111,9 @@ async function showGames(env, chatId, admin = false) {
   return sendMessage(
     env,
     chatId,
-    (admin ? "👑 Game Management\n\n" :
-      "🎮 Available Games\n\n") +
+    (admin
+      ? "👑 Game Management\n\n"
+      : "🎮 Available Games\n\n") +
     (games || "No active games") +
     "\n\nPackage integration coming next.",
     [
@@ -219,34 +220,73 @@ async function handleUpdate(update, env) {
   }
 }
 
+async function healthCheck(env) {
+  let database = "Connection failed";
+  let telegramStatus = "Not configured";
+
+  const configured = Boolean(
+    env.BOT_TOKEN &&
+    env.ADMIN_ID &&
+    env.WEBHOOK_SECRET
+  );
+
+  // D1 Database Test
+  try {
+    await env.DB.prepare("SELECT 1").first();
+    database = "Connected";
+  } catch {
+    console.error("Database health check failed");
+  }
+
+  // Telegram API Token Test
+  if (env.BOT_TOKEN) {
+    try {
+      const bot = await telegram(env, "getMe");
+
+      telegramStatus = bot.is_bot
+        ? "Connected"
+        : "Failed";
+
+    } catch {
+      telegramStatus = "Connection failed";
+      console.error("Telegram health check failed");
+    }
+  }
+
+  const success =
+    database === "Connected" &&
+    telegramStatus === "Connected" &&
+    configured;
+
+  return Response.json(
+    {
+      success,
+      project: "Kavxy V6",
+      platform: "Cloudflare Workers",
+      database,
+      configured,
+      telegram: telegramStatus,
+      mode: "DEMO"
+    },
+    {
+      status: success ? 200 : 503,
+      headers: {
+        "Cache-Control": "no-store"
+      }
+    }
+  );
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    // Health Check
     if (url.pathname === "/health") {
-      try {
-        await env.DB.prepare("SELECT 1").first();
-
-        return Response.json({
-          success: true,
-          project: "Kavxy V6",
-          platform: "Cloudflare Workers",
-          database: "Connected",
-          configured: Boolean(
-            env.BOT_TOKEN &&
-            env.ADMIN_ID &&
-            env.WEBHOOK_SECRET
-          ),
-          mode: "DEMO"
-        });
-      } catch {
-        return Response.json({
-          success: false,
-          database: "Connection failed"
-        }, { status: 503 });
-      }
+      return healthCheck(env);
     }
 
+    // Telegram Webhook
     if (url.pathname === "/webhook") {
       if (request.method !== "POST") {
         return new Response(
@@ -273,6 +313,7 @@ export default {
         await handleUpdate(update, env);
 
         return new Response("OK");
+
       } catch {
         console.error("Webhook processing failed");
 
@@ -283,6 +324,7 @@ export default {
       }
     }
 
+    // Static Website Assets
     if (env.ASSETS) {
       return env.ASSETS.fetch(request);
     }
