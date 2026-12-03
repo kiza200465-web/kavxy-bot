@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kavxy-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-03",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kavxy-db",
+      "database_id": "89493d92-dde4-4e69-826a-7a1a0912fbc9"
+    }
+  ],
+  "observability": {
+    "enabled": true
+  }
+}
