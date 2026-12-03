@@ -1,7 +1,22 @@
+ // ========================================
+ // KAVXY V6 - CLOUDFLARE BACKEND
+ // Version 6.2.9 - Customer Settings
+ // DEMO ONLY
+ // ========================================
+
+const VERSION = "6.2.9";
+
+const SETTING_FIELDS = {
+  announcements: "📢 Announcements",
+  promotions: "🎁 Promotions",
+  price_updates: "💰 Price Updates",
+  order_updates: "📦 Order Updates",
+  show_game_images: "🖼 Game Images",
+  show_package_images: "🖼 Package Images"
+};
 
 // ========================================
-// KAVXY V6 - CLOUDFLARE BACKEND
-// Step 2.8 - Customer Registration
+// TELEGRAM API
 // ========================================
 
 async function telegram(env, method, data = {}) {
@@ -35,6 +50,10 @@ function sendMessage(env, chatId, text, keyboard) {
       }
     } : {})
   });
+}
+
+function button(text, callback_data) {
+  return { text, callback_data };
 }
 
 function isAdmin(env, userId) {
@@ -102,39 +121,112 @@ async function getCustomerSettings(env, userId) {
 }
 
 // ========================================
+// SETTINGS DATABASE
+// ========================================
+
+async function setSetting(env, userId, field, value) {
+  if (!Object.hasOwn(SETTING_FIELDS, field)) {
+    throw new Error("Invalid setting");
+  }
+
+  if (value !== 0 && value !== 1) {
+    throw new Error("Invalid value");
+  }
+
+  await env.DB.prepare(`
+    UPDATE customer_settings
+    SET ${field} = ?
+    WHERE user_id = ?
+  `).bind(value, String(userId)).run();
+}
+
+async function setLanguage(env, userId, language) {
+  if (!["my", "en"].includes(language)) {
+    throw new Error("Invalid language");
+  }
+
+  await env.DB.prepare(`
+    UPDATE customer_settings
+    SET language = ?
+    WHERE user_id = ?
+  `).bind(language, String(userId)).run();
+}
+
+async function setNotifications(env, userId, enabled) {
+  const value = enabled ? 1 : 0;
+
+  await env.DB.prepare(`
+    UPDATE customer_settings
+    SET announcements = ?,
+        promotions = ?,
+        price_updates = ?,
+        order_updates = ?
+    WHERE user_id = ?
+  `).bind(
+    value,
+    value,
+    value,
+    value,
+    String(userId)
+  ).run();
+}
+
+async function resetSettings(env, userId) {
+  await env.DB.prepare(`
+    UPDATE customer_settings
+    SET language = 'my',
+        announcements = 1,
+        promotions = 0,
+        price_updates = 0,
+        order_updates = 1,
+        show_game_images = 1,
+        show_package_images = 1
+    WHERE user_id = ?
+  `).bind(String(userId)).run();
+}
+
+// ========================================
 // CUSTOMER MAIN MENU
 // ========================================
 
 async function mainMenu(env, chatId, user) {
+  const settings = await getCustomerSettings(
+    env,
+    user.id
+  );
+
+  const en = settings?.language === "en";
+
   return sendMessage(
     env,
     chatId,
     "🎮 KAVXY GAME SHOP V6\n\n" +
-    `မင်္ဂလာပါ ${user.first_name || "Customer"}\n\n` +
-    "Kavxy Game Shop မှ ကြိုဆိုပါတယ်။\n\n" +
-    "🧪 Demo Mode Only",
+    (en
+      ? `Welcome ${user.first_name || "Customer"}`
+      : `မင်္ဂလာပါ ${user.first_name || "Customer"}`
+    ) +
+    "\n\n" +
+    (en
+      ? "Welcome to Kavxy Game Shop."
+      : "Kavxy Game Shop မှ ကြိုဆိုပါတယ်။"
+    ) +
+    "\n\n🧪 Demo Mode Only",
     [
       [
-        {
-          text: "🎮 Game Top Up",
-          callback_data: "GAMES"
-        }
+        button("🎮 Game Top Up", "GAMES")
       ],
       [
-        {
-          text: "👤 My Account",
-          callback_data: "ACCOUNT"
-        },
-        {
-          text: "⚙️ Settings",
-          callback_data: "SETTINGS"
-        }
+        button(
+          en ? "👤 My Account" : "👤 ကိုယ်ပိုင်အကောင့်",
+          "ACCOUNT"
+        ),
+        button(
+          en ? "⚙️ Settings" : "⚙️ ဆက်တင်များ",
+          "SETTINGS"
+        )
       ],
       [
-        {
-          text: "ℹ️ About",
-          callback_data: "ABOUT"
-        }
+        button("ℹ️ About", "ABOUT")
       ]
     ]
   );
@@ -151,7 +243,7 @@ async function showAccount(env, chatId, userId) {
     return sendMessage(
       env,
       chatId,
-      "Account မတွေ့ပါ။ /start ကိုနှိပ်ပါ။"
+      "Account not found. /start"
     );
   }
 
@@ -172,27 +264,22 @@ async function showAccount(env, chatId, userId) {
     `Joined (UTC): ${customer.created_at}\n\n` +
     "🧪 Mode: DEMO",
     [
-      [
-        {
-          text: "⚙️ Settings",
-          callback_data: "SETTINGS"
-        }
-      ],
-      [
-        {
-          text: "🏠 Main Menu",
-          callback_data: "HOME"
-        }
-      ]
+      [button("⚙️ Settings", "SETTINGS")],
+      [button("🏠 Main Menu", "HOME")]
     ]
   );
 }
 
 // ========================================
-// CUSTOMER SETTINGS
+// CUSTOMER SETTINGS MENU
 // ========================================
 
-async function showSettings(env, chatId, userId) {
+async function showSettings(
+  env,
+  chatId,
+  userId,
+  messageId = null
+) {
   const settings = await getCustomerSettings(
     env,
     userId
@@ -202,51 +289,201 @@ async function showSettings(env, chatId, userId) {
     return sendMessage(
       env,
       chatId,
-      "Settings မတွေ့ပါ။ /start ကိုနှိပ်ပါ။"
+      "Settings not found. /start"
     );
   }
 
-  const state = value => Number(value) === 1
-    ? "ON"
-    : "OFF";
+  const state = value =>
+    Number(value) === 1 ? "🟢 ON" : "🔴 OFF";
+
+  const en = settings.language === "en";
+
+  const text =
+    "⚙️ CUSTOMER SETTINGS\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `🌐 Language: ${en ? "English" : "မြန်မာ"}\n\n` +
+    "🔔 NOTIFICATIONS\n" +
+    `📢 Announcements: ${state(settings.announcements)}\n` +
+    `🎁 Promotions: ${state(settings.promotions)}\n` +
+    `💰 Price Updates: ${state(settings.price_updates)}\n` +
+    `📦 Order Updates: ${state(settings.order_updates)}\n\n` +
+    "🖼 DISPLAY SETTINGS\n" +
+    `Game Images: ${state(settings.show_game_images)}\n` +
+    `Package Images: ${state(settings.show_package_images)}\n\n` +
+    (en
+      ? "Select a setting to change it."
+      : "ပြောင်းလဲလိုသော Settings ကို နှိပ်ပါ။"
+    );
+
+  const keyboard = [
+    [
+      button(
+        en ? "🌐 English ✓" : "🌐 မြန်မာ ✓",
+        "S:LANG"
+      )
+    ]
+  ];
+
+  for (const [field, label] of Object.entries(
+    SETTING_FIELDS
+  )) {
+    const current = Number(settings[field]) === 1;
+    const next = current ? 0 : 1;
+
+    keyboard.push([
+      button(
+        `${label}: ${state(settings[field])}`,
+        `S:SET:${field}:${next}`
+      )
+    ]);
+  }
+
+  keyboard.push(
+    [
+      button("🔕 Mute All", "S:MUTE"),
+      button("🔔 Enable All", "S:ENABLE")
+    ],
+    [
+      button("♻️ Reset Settings", "S:RESET")
+    ],
+    [
+      button("🏠 Main Menu", "HOME")
+    ]
+  );
+
+  if (messageId) {
+    try {
+      return await telegram(
+        env,
+        "editMessageText",
+        {
+          chat_id: chatId,
+          message_id: messageId,
+          text,
+          reply_markup: {
+            inline_keyboard: keyboard
+          }
+        }
+      );
+    } catch {
+      // Fall back to a new message.
+    }
+  }
 
   return sendMessage(
     env,
     chatId,
-    "⚙️ CUSTOMER SETTINGS\n" +
-    "━━━━━━━━━━━━━━━━━━\n\n" +
-    `🌐 Language: ${
-      settings.language === "my"
-        ? "မြန်မာ"
-        : "English"
-    }\n\n` +
-    `📢 Announcements: ${
-      state(settings.announcements)
-    }\n` +
-    `🎁 Promotions: ${
-      state(settings.promotions)
-    }\n` +
-    `💰 Price Updates: ${
-      state(settings.price_updates)
-    }\n` +
-    `📦 Order Updates: ${
-      state(settings.order_updates)
-    }\n` +
-    `🖼 Game Images: ${
-      state(settings.show_game_images)
-    }\n` +
-    `🖼 Package Images: ${
-      state(settings.show_package_images)
-    }\n\n` +
-    "Settings editing coming next.",
+    text,
+    keyboard
+  );
+}
+
+// ========================================
+// LANGUAGE MENU
+// ========================================
+
+async function languageMenu(env, chatId) {
+  return sendMessage(
+    env,
+    chatId,
+    "🌐 SELECT LANGUAGE\n\n" +
+    "ဘာသာစကား ရွေးချယ်ပါ။",
     [
       [
-        {
-          text: "🏠 Main Menu",
-          callback_data: "HOME"
-        }
+        button("🇲🇲 မြန်မာ", "S:LANG:my")
+      ],
+      [
+        button("🇬🇧 English", "S:LANG:en")
+      ],
+      [
+        button("⬅️ Back", "SETTINGS")
       ]
     ]
+  );
+}
+
+// ========================================
+// SETTINGS CALLBACK HANDLER
+// ========================================
+
+async function handleSettings(
+  env,
+  chatId,
+  userId,
+  action,
+  messageId
+) {
+  if (action === "S:LANG") {
+    return languageMenu(env, chatId);
+  }
+
+  if (action === "S:LANG:my") {
+    await setLanguage(env, userId, "my");
+  }
+
+  else if (action === "S:LANG:en") {
+    await setLanguage(env, userId, "en");
+  }
+
+  else if (action === "S:MUTE") {
+    await setNotifications(env, userId, false);
+  }
+
+  else if (action === "S:ENABLE") {
+    await setNotifications(env, userId, true);
+  }
+
+  else if (action === "S:RESET") {
+    return sendMessage(
+      env,
+      chatId,
+      "♻️ RESET SETTINGS\n\n" +
+      "Settings အားလုံးကို မူလအတိုင်း ပြန်ထားမလား?",
+      [
+        [
+          button("✅ Confirm", "S:RESET:YES"),
+          button("❌ Cancel", "SETTINGS")
+        ]
+      ]
+    );
+  }
+
+  else if (action === "S:RESET:YES") {
+    await resetSettings(env, userId);
+  }
+
+  else if (action.startsWith("S:SET:")) {
+    const parts = action.split(":");
+
+    if (parts.length !== 4) return;
+
+    const field = parts[2];
+    const rawValue = parts[3];
+
+    if (
+      !Object.hasOwn(SETTING_FIELDS, field) ||
+      !["0", "1"].includes(rawValue)
+    ) {
+      return;
+    }
+
+    await setSetting(
+      env,
+      userId,
+      field,
+      Number(rawValue)
+    );
+  }
+
+  else {
+    return;
+  }
+
+  return showSettings(
+    env,
+    chatId,
+    userId,
+    messageId
   );
 }
 
@@ -276,14 +513,10 @@ async function showGames(env, chatId, admin = false) {
     "\n\nPackage integration coming next.",
     [
       [
-        {
-          text: admin
-            ? "👑 Admin Panel"
-            : "🏠 Main Menu",
-          callback_data: admin
-            ? "ADMIN_HOME"
-            : "HOME"
-        }
+        button(
+          admin ? "👑 Admin Panel" : "🏠 Main Menu",
+          admin ? "ADMIN_HOME" : "HOME"
+        )
       ]
     ]
   );
@@ -299,33 +532,22 @@ async function adminMenu(env, chatId) {
     chatId,
     "👑 KAVXY V6 ADMIN PANEL\n" +
     "━━━━━━━━━━━━━━━━━━\n\n" +
+    `Version: ${VERSION}\n` +
     "☁️ Cloudflare Workers\n" +
     "🗄 D1 Database\n" +
     "🧪 Demo Mode",
     [
       [
-        {
-          text: "🎮 Game Management",
-          callback_data: "ADMIN_GAMES"
-        }
+        button("🎮 Game Management", "ADMIN_GAMES")
       ],
       [
-        {
-          text: "👥 Customer Statistics",
-          callback_data: "ADMIN_CUSTOMERS"
-        }
+        button("👥 Customer Statistics", "ADMIN_CUSTOMERS")
       ],
       [
-        {
-          text: "📊 Database Status",
-          callback_data: "ADMIN_DB"
-        }
+        button("📊 Database Status", "ADMIN_DB")
       ],
       [
-        {
-          text: "🏠 Main Menu",
-          callback_data: "HOME"
-        }
+        button("🏠 Main Menu", "HOME")
       ]
     ]
   );
@@ -357,16 +579,10 @@ async function customerStatistics(env, chatId) {
     "🧪 Demo Mode",
     [
       [
-        {
-          text: "🔄 Refresh",
-          callback_data: "ADMIN_CUSTOMERS"
-        }
+        button("🔄 Refresh", "ADMIN_CUSTOMERS")
       ],
       [
-        {
-          text: "👑 Admin Panel",
-          callback_data: "ADMIN_HOME"
-        }
+        button("👑 Admin Panel", "ADMIN_HOME")
       ]
     ]
   );
@@ -386,28 +602,11 @@ async function handleUpdate(update, env) {
   ) {
     const chatId = message.chat.id;
     const user = message.from;
-    const text = String(message.text || "").trim();
 
-    const command = text
+    const command = String(message.text || "")
+      .trim()
       .split(/\s+/)[0]
       .split("@")[0];
-
-    if (command === "/start") {
-      const customer = await registerCustomer(
-        env,
-        user
-      );
-
-      if (customer.status !== "ACTIVE") {
-        return sendMessage(
-          env,
-          chatId,
-          "⛔ Account unavailable."
-        );
-      }
-
-      return mainMenu(env, chatId, user);
-    }
 
     if (command === "/admin") {
       if (!isAdmin(env, user.id)) {
@@ -421,21 +620,31 @@ async function handleUpdate(update, env) {
       return adminMenu(env, chatId);
     }
 
-    if (command === "/account") {
-      const customer = await getCustomer(
+    if (
+      ["/start", "/account", "/settings"].includes(command)
+    ) {
+      const customer = await registerCustomer(
         env,
-        user.id
+        user
       );
 
-      if (!customer || customer.status !== "ACTIVE") {
+      if (customer.status !== "ACTIVE") {
         return sendMessage(
           env,
           chatId,
-          "Account unavailable. /start ကိုနှိပ်ပါ။"
+          "⛔ Account unavailable."
         );
       }
 
-      return showAccount(env, chatId, user.id);
+      if (command === "/account") {
+        return showAccount(env, chatId, user.id);
+      }
+
+      if (command === "/settings") {
+        return showSettings(env, chatId, user.id);
+      }
+
+      return mainMenu(env, chatId, user);
     }
 
     return;
@@ -445,11 +654,18 @@ async function handleUpdate(update, env) {
 
   if (!cb) return;
 
-  await telegram(env, "answerCallbackQuery", {
-    callback_query_id: cb.id
-  });
+  try {
+    await telegram(env, "answerCallbackQuery", {
+      callback_query_id: cb.id
+    });
+  } catch {
+    // Expired callback acknowledgement.
+  }
 
-  if (cb.message?.chat?.type !== "private") {
+  if (
+    cb.message?.chat?.type !== "private" ||
+    !cb.from
+  ) {
     return;
   }
 
@@ -458,7 +674,11 @@ async function handleUpdate(update, env) {
   const userId = user.id;
   const action = cb.data || "";
 
-  // Admin security
+  if (String(chatId) !== String(userId)) {
+    return;
+  }
+
+  // Admin authorization
   if (action.startsWith("ADMIN_")) {
     if (!isAdmin(env, userId)) {
       return sendMessage(
@@ -482,6 +702,16 @@ async function handleUpdate(update, env) {
     }
   }
 
+  if (action.startsWith("S:")) {
+    return handleSettings(
+      env,
+      chatId,
+      userId,
+      action,
+      cb.message.message_id
+    );
+  }
+
   switch (action) {
     case "HOME":
       return mainMenu(env, chatId, user);
@@ -500,8 +730,12 @@ async function handleUpdate(update, env) {
         env,
         chatId,
         "Kavxy Game Shop V6\n\n" +
+        `Version: ${VERSION}\n` +
         "Cloudflare Workers + D1\n" +
-        "Simulation only."
+        "Simulation only.",
+        [
+          [button("🏠 Main Menu", "HOME")]
+        ]
       );
 
     case "ADMIN_HOME":
@@ -519,7 +753,10 @@ async function handleUpdate(update, env) {
       return sendMessage(
         env,
         chatId,
-        "🗄 D1 Database: Connected"
+        "🗄 D1 Database: Connected",
+        [
+          [button("👑 Admin Panel", "ADMIN_HOME")]
+        ]
       );
 
     default:
@@ -535,6 +772,7 @@ async function healthCheck(env) {
   let database = "Connection failed";
   let telegramStatus = "Not configured";
   let customerSystem = "Not ready";
+  let settingsSystem = "Not ready";
 
   const configured = Boolean(
     env.BOT_TOKEN &&
@@ -558,6 +796,8 @@ async function healthCheck(env) {
         LIMIT 1
       `).first();
 
+      customerSystem = "Ready";
+
       await env.DB.prepare(`
         SELECT user_id, language, announcements,
                promotions, price_updates,
@@ -567,7 +807,7 @@ async function healthCheck(env) {
         LIMIT 1
       `).first();
 
-      customerSystem = "Ready";
+      settingsSystem = "Ready";
     } catch {
       console.error("Customer schema check failed");
     }
@@ -590,18 +830,20 @@ async function healthCheck(env) {
     database === "Connected" &&
     telegramStatus === "Connected" &&
     customerSystem === "Ready" &&
+    settingsSystem === "Ready" &&
     configured;
 
   return Response.json(
     {
       success,
       project: "Kavxy V6",
-      version: "6.2.8",
+      version: VERSION,
       platform: "Cloudflare Workers",
       database,
       configured,
       telegram: telegramStatus,
       customerSystem,
+      settingsSystem,
       mode: "DEMO"
     },
     {
@@ -670,4 +912,4 @@ export default {
     );
   }
 };
-        
+                      
