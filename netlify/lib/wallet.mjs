@@ -1,3 +1,4 @@
+
 import { getStore } from "@netlify/blobs";
 
 const db = getStore({
@@ -76,3 +77,42 @@ export async function getWalletHistory(userId) {
   return wallet.transactions || [];
 }
 
+// =================================
+// DEMO PIN SIMULATION
+// =================================
+
+export async function getDemoPinStatus(userId) {
+  const wallet = await getOrCreateWallet(userId);
+
+  return {
+    enabled: wallet.mode === "DEMO",
+    mode: "DEMO",
+    simulationOnly: true,
+    pinLength: 6
+  };
+}
+
+export async function verifyDemoPin(userId, pin) {
+  const wallet = await getOrCreateWallet(userId);
+
+  if (wallet.mode !== "DEMO") {
+    throw new Error("Demo accounts only");
+  }
+
+  if (wallet.status !== "ACTIVE") {
+    throw new Error("Wallet is not active");
+  }
+
+  const verified =
+    typeof pin === "string" &&
+    pin === "123456";
+
+  return {
+    verified,
+    mode: "DEMO",
+    simulationOnly: true,
+    message: verified
+      ? "Demo PIN verified"
+      : "Incorrect demo PIN"
+  };
+}
