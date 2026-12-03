@@ -1,9 +1,4 @@
 
-// ========================================
-// KAVXY V6 - CLOUDFLARE BACKEND
-// Step 2.8 - Customer Registration
-// ========================================
-
 async function telegram(env, method, data = {}) {
   const response = await fetch(
     `https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`,
