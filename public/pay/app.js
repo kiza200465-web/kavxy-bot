@@ -3,254 +3,266 @@
 
 const tg = window.Telegram?.WebApp;
 
+const API = "/.netlify/functions/payment";
+
+const $ = (id) => document.getElementById(id);
+
+const content = $("content");
+
+let account = null;
+
 if (tg) {
   tg.ready();
   tg.expand();
 }
 
-const $ = (id) => document.getElementById(id);
-
-// Temporary demo account
-const account = {
-  name: "Kavxy Customer",
-  balance: 50000,
-  pin: "123456",
-  transactions: []
-};
-
-const content = $("content");
-
 function money(amount) {
   return Number(amount).toLocaleString() + " MMK";
 }
 
-function updateBalance() {
-  $("balance").textContent = money(account.balance);
+async function api(action) {
+
+  if (!tg?.initData) {
+    throw new Error(
+      "Please open Kavxy Pay from Telegram Bot."
+    );
+  }
+
+  const response = await fetch(API, {
+    method: "POST",
+
+    headers: {
+      "Content-Type": "application/json"
+    },
+
+    body: JSON.stringify({
+      action,
+      initData: tg.initData
+    })
+  });
+
+  const data = await response.json();
+
+  if (!response.ok || !data.success) {
+    throw new Error(
+      data.error || "Request failed"
+    );
+  }
+
+  return data;
 }
 
-function addTransaction(type, amount) {
-  account.transactions.unshift({
-    id: crypto.randomUUID(),
-    type,
-    amount,
-    date: new Date().toLocaleString()
-  });
+function showPanel(title, message) {
+
+  content.replaceChildren();
+
+  const panel = document.createElement("div");
+  panel.className = "panel";
+
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+
+  const paragraph = document.createElement("p");
+  paragraph.textContent = message;
+
+  panel.append(heading, paragraph);
+  content.appendChild(panel);
+
+  return panel;
+}
+
+function showError(error) {
+
+  const panel = showPanel(
+    "Connection Error",
+    error.message
+  );
+
+  const retry = document.createElement("button");
+
+  retry.className = "primary-btn";
+  retry.textContent = "Try Again";
+  retry.onclick = loadAccount;
+
+  panel.appendChild(retry);
+}
+
+async function loadAccount() {
+
+  account = null;
+
+  $("balance").textContent = "Loading...";
+
+  showPanel(
+    "Connecting",
+    "Loading your demo wallet..."
+  );
+
+  try {
+
+    const data = await api("account");
+
+    account = data;
+
+    $("username").textContent =
+      data.user.firstName || "Kavxy Customer";
+
+    $("balance").textContent =
+      money(data.wallet.balance);
+
+    showHome();
+
+  } catch (error) {
+
+    $("balance").textContent = "Unavailable";
+
+    showError(error);
+  }
 }
 
 function showHome() {
-  content.innerHTML = `
-    <div class="panel">
-      <h3>Welcome to Kavxy Pay</h3>
-      <p>Your personal demo wallet.</p>
 
-      <button class="primary-btn" id="demoBuy">
-        Test Shop Payment — 5,000 MMK
-      </button>
-    </div>
-  `;
+  if (!account) {
+    return loadAccount();
+  }
 
-  $("demoBuy").onclick = showPayment;
+  const panel = showPanel(
+    "Welcome to Kavxy Pay",
+    "Your Telegram demo wallet is connected."
+  );
+
+  const button = document.createElement("button");
+
+  button.className = "primary-btn";
+  button.textContent = "Refresh Balance";
+
+  button.onclick = refreshBalance;
+
+  panel.appendChild(button);
+}
+
+async function refreshBalance() {
+
+  try {
+
+    const data = await api("balance");
+
+    $("balance").textContent =
+      money(data.balance);
+
+    if (account) {
+      account.wallet.balance = data.balance;
+    }
+
+    showPanel(
+      "Balance Updated",
+      money(data.balance) + " — Demo only"
+    );
+
+  } catch (error) {
+    showError(error);
+  }
+}
+
+async function showHistory() {
+
+  showPanel(
+    "Transaction History",
+    "Loading transactions..."
+  );
+
+  try {
+
+    const data = await api("history");
+
+    const panel = showPanel(
+      "Transaction History",
+      data.transactions.length
+        ? "Demo transactions"
+        : "No transactions yet."
+    );
+
+    for (const tx of data.transactions) {
+
+      const row = document.createElement("div");
+      row.className = "transaction";
+
+      const details = document.createElement("div");
+
+      const title = document.createElement("strong");
+      title.textContent = tx.type || "Demo transaction";
+
+      const date = document.createElement("p");
+
+      date.textContent =
+        tx.date || tx.createdAt || "";
+
+      date.style.fontSize = "11px";
+      date.style.color = "#94a3b8";
+
+      const amount = document.createElement("strong");
+
+      amount.textContent =
+        (tx.amount > 0 ? "+" : "") +
+        money(tx.amount);
+
+      amount.style.color =
+        tx.amount > 0 ? "#22c55e" : "#f87171";
+
+      details.append(title, date);
+      row.append(details, amount);
+
+      panel.appendChild(row);
+    }
+
+  } catch (error) {
+    showError(error);
+  }
 }
 
 function showTopUp() {
-  content.innerHTML = `
-    <div class="panel">
-      <h3>Demo Wallet Top Up</h3>
 
-      <p>Simulation only. No real money.</p>
-
-      <input
-        id="amount"
-        type="number"
-        min="1000"
-        max="100000"
-        step="1000"
-        placeholder="Demo amount"
-      >
-
-      <button class="primary-btn" id="addBalance">
-        Add Demo Balance
-      </button>
-    </div>
-  `;
-
-  $("addBalance").onclick = () => {
-    const amount = Number($("amount").value);
-
-    if (
-      !Number.isSafeInteger(amount) ||
-      amount < 1000 ||
-      amount > 100000 ||
-      amount % 1000 !== 0
-    ) {
-      alert("Enter a valid demo amount.");
-      return;
-    }
-
-    account.balance += amount;
-
-    addTransaction("Demo Top Up", amount);
-
-    updateBalance();
-    showHistory();
-  };
-}
-
-function showHistory() {
-  content.innerHTML = `
-    <div class="panel" id="historyPanel">
-      <h3>Transaction History</h3>
-    </div>
-  `;
-
-  const panel = $("historyPanel");
-
-  if (!account.transactions.length) {
-    const p = document.createElement("p");
-    p.textContent = "No transactions yet.";
-    panel.appendChild(p);
-    return;
-  }
-
-  account.transactions.forEach((tx) => {
-    const row = document.createElement("div");
-    row.className = "transaction";
-
-    const details = document.createElement("div");
-
-    const title = document.createElement("strong");
-    title.textContent = tx.type;
-
-    const date = document.createElement("p");
-    date.textContent = tx.date;
-    date.style.fontSize = "11px";
-    date.style.color = "#94a3b8";
-
-    const amount = document.createElement("strong");
-
-    amount.textContent =
-      (tx.amount > 0 ? "+" : "") + money(tx.amount);
-
-    amount.style.color =
-      tx.amount > 0 ? "#22c55e" : "#f87171";
-
-    details.append(title, date);
-    row.append(details, amount);
-    panel.appendChild(row);
-  });
+  showPanel(
+    "Demo Top Up",
+    "Backend demo top-up is not available yet. Do not transfer real money."
+  );
 }
 
 function showSecurity() {
-  content.innerHTML = `
-    <div class="panel">
-      <h3>Demo PIN Security</h3>
 
-      <p>Test PIN: 123456</p>
-
-      <p style="margin-top:12px;color:#94a3b8">
-        Never enter your real banking PIN,
-        password or OTP.
-      </p>
-    </div>
-  `;
-}
-
-function showPayment() {
-  const price = 5000;
-
-  content.innerHTML = `
-    <div class="panel">
-      <h3>Confirm Demo Payment</h3>
-
-      <p>Kavxy Game Shop</p>
-
-      <h2 style="margin:20px 0">
-        5,000 MMK
-      </h2>
-
-      <p>Use the test PIN: 123456</p>
-
-      <input
-        id="paymentPin"
-        type="password"
-        inputmode="numeric"
-        maxlength="6"
-        autocomplete="off"
-        placeholder="6-digit demo PIN"
-      >
-
-      <button class="primary-btn" id="confirmPay">
-        Confirm Demo Payment
-      </button>
-    </div>
-  `;
-
-  $("confirmPay").onclick = () => {
-    const pin = $("paymentPin").value;
-
-    if (!/^\d{6}$/.test(pin)) {
-      alert("Enter 6 digits.");
-      return;
-    }
-
-    if (pin !== account.pin) {
-      $("paymentPin").value = "";
-      alert("Incorrect demo PIN.");
-      return;
-    }
-
-    if (account.balance < price) {
-      alert("Insufficient demo balance.");
-      return;
-    }
-
-    $("confirmPay").disabled = true;
-
-    account.balance -= price;
-
-    addTransaction("Demo Shop Payment", -price);
-
-    updateBalance();
-
-    content.innerHTML = `
-      <div class="panel">
-        <h3 style="color:#22c55e">
-          Demo Payment Successful
-        </h3>
-
-        <h2>5,000 MMK</h2>
-
-        <p style="margin-top:15px">
-          Remaining demo balance:
-          ${money(account.balance)}
-        </p>
-
-        <button class="primary-btn" id="viewHistory">
-          View Transaction
-        </button>
-      </div>
-    `;
-
-    $("viewHistory").onclick = showHistory;
-  };
+  showPanel(
+    "Demo PIN Security",
+    "Demo PIN verification is coming soon. Never enter a real banking PIN or OTP."
+  );
 }
 
 function showProfile() {
-  content.innerHTML = `
-    <div class="panel">
-      <h3>My Account</h3>
 
-      <p>Account type: Personal Demo</p>
+  if (!account) {
+    return loadAccount();
+  }
 
-      <p style="margin-top:12px">
-        Status: Simulation
-      </p>
+  const panel = showPanel(
+    "My Demo Account",
+    account.user.firstName || "Kavxy Customer"
+  );
 
-      <p style="margin-top:12px">
-        Currency: MMK (Demo)
-      </p>
-    </div>
-  `;
+  const fields = [
+    "Telegram ID: " + account.user.id,
+    "Account Mode: DEMO",
+    "Currency: MMK",
+    "Status: " + account.wallet.status
+  ];
+
+  for (const value of fields) {
+
+    const p = document.createElement("p");
+
+    p.textContent = value;
+    p.style.marginTop = "12px";
+
+    panel.appendChild(p);
+  }
 }
 
 $("topup").onclick = showTopUp;
@@ -258,9 +270,8 @@ $("history").onclick = showHistory;
 $("security").onclick = showSecurity;
 
 $("home").onclick = showHome;
-$("wallet").onclick = showTopUp;
+$("wallet").onclick = refreshBalance;
 $("transactions").onclick = showHistory;
 $("profile").onclick = showProfile;
 
-updateBalance();
-showHome();
+loadAccount();
