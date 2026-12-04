@@ -37,6 +37,8 @@ function q(e, sql, ...values) {
 // TELEGRAM API
 
 async function tg(e, method, data = {}) {
+  if (e.NAV_TELEGRAM) return e.NAV_TELEGRAM(method, data);
+  
   const r = await fetch(
     `https://api.telegram.org/bot${e.BOT_TOKEN}/${method}`,
     {
