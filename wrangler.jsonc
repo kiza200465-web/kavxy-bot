@@ -2,7 +2,10 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kavxy-bot",
-  "main": "src/index.js",
+  "main": "src/v6217.js",
+  "triggers": {
+  "crons": ["30 15 * * *"]
+  },
   "compatibility_date": "2026-12-03",
   "compatibility_flags": [
     "nodejs_compat"
