@@ -1426,7 +1426,7 @@ async function handle(e,x) {
     await home(e,c,u);
 
   } else if(a.startsWith("VC:")) {
-    await checkout(e,c,a,cb.message.date);
+    await checkout(e,c,a,cb.message.edit_date || cb.message.date);
 
   } else if(a.startsWith("PL:")) {
     const [,gid,page]=a.split(":");
