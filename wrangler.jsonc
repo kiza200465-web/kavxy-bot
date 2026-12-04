@@ -2,7 +2,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kavxy-bot",
-  "main": "src/v6217.js",
+  "main": "src/v63.js",
   "triggers": {
   "crons": ["30 15 * * *"]
   },
