@@ -1,6 +1,7 @@
-// KAVXY V6.2.10 - DEMO ONLY
+// KAVXY V6.2.11 - DEMO ONLY
+// PART 1
 
-const VERSION = "6.2.10";
+const VERSION = "6.2.11";
 
 const fields = {
   announcements: "📢 Announcements",
@@ -15,19 +16,33 @@ const b = (text, callback_data) => ({
   text, callback_data
 });
 
-const back = (text = "🏠 Main Menu", id = "HOME") => [
-  b(text, id)
-];
+const back = (text = "🏠 Main Menu", id = "HOME") =>
+  [b(text, id)];
 
-async function tg(e, m, d = {}) {
+const money = n =>
+  Number(n).toLocaleString("en-US") + " Ks";
+
+const state = v =>
+  Number(v) === 1 ? "🟢 ON" : "🔴 OFF";
+
+const admin = (e, u) =>
+  !!e.ADMIN_ID &&
+  String(u) === String(e.ADMIN_ID);
+
+function q(e, sql, ...values) {
+  const stmt = e.DB.prepare(sql);
+  return values.length ? stmt.bind(...values) : stmt;
+}
+
+async function tg(e, method, data = {}) {
   const r = await fetch(
-    `https://api.telegram.org/bot${e.BOT_TOKEN}/${m}`,
+    `https://api.telegram.org/bot${e.BOT_TOKEN}/${method}`,
     {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
       },
-      body: JSON.stringify(d)
+      body: JSON.stringify(data)
     }
   );
 
@@ -66,14 +81,17 @@ const prompt = (e, c, text) =>
     }
   });
 
-const admin = (e, u) =>
-  !!e.ADMIN_ID &&
-  String(u) === String(e.ADMIN_ID);
+async function display(e, c, image, text, k) {
+  if (image) {
+    try {
+      return await photo(e, c, image, text, k);
+    } catch {}
+  }
 
-const q = (e, s, ...v) => {
-  const stmt = e.DB.prepare(s);
-  return v.length ? stmt.bind(...v) : stmt;
-};
+  return send(e, c, text, k);
+}
+
+// CUSTOMER DATABASE
 
 const customer = (e, u) =>
   q(e,
@@ -109,6 +127,8 @@ async function register(e, u) {
 
   return customer(e, u.id);
 }
+
+// CUSTOMER HOME
 
 async function home(e, c, u) {
   const s = await settings(e, u.id);
@@ -151,11 +171,10 @@ async function account(e, c, u) {
   );
 }
 
+// SETTINGS SYSTEM
+
 async function showSettings(e, c, u, mid) {
   const s = await settings(e, u);
-
-  const state = v =>
-    Number(v) === 1 ? "🟢 ON" : "🔴 OFF";
 
   let text =
     "⚙️ CUSTOMER SETTINGS\n\n" +
@@ -165,12 +184,12 @@ async function showSettings(e, c, u, mid) {
     [b("🌐 Language", "S:LANG")]
   ];
 
-  for (const [f, l] of Object.entries(fields)) {
-    text += `${l}: ${state(s[f])}\n`;
+  for (const [f, label] of Object.entries(fields)) {
+    text += `${label}: ${state(s[f])}\n`;
 
     k.push([
       b(
-        `${l}: ${state(s[f])}`,
+        `${label}: ${state(s[f])}`,
         `S:SET:${f}:${Number(s[f]) === 1 ? 0 : 1}`
       )
     ]);
@@ -217,9 +236,10 @@ async function changeSettings(e, c, u, a, mid) {
 
   const p = a.split(":");
 
-  if (p[1] === "LANG" &&
-      ["my", "en"].includes(p[2])) {
-
+  if (
+    p[1] === "LANG" &&
+    ["my", "en"].includes(p[2])
+  ) {
     await q(e,
       "UPDATE customer_settings SET language=? WHERE user_id=?",
       p[2], String(u)
@@ -230,7 +250,6 @@ async function changeSettings(e, c, u, a, mid) {
     Object.hasOwn(fields, p[2]) &&
     ["0", "1"].includes(p[3])
   ) {
-
     await q(e,
       `UPDATE customer_settings SET ${p[2]}=? WHERE user_id=?`,
       Number(p[3]), String(u)
@@ -239,7 +258,6 @@ async function changeSettings(e, c, u, a, mid) {
   } else if (
     ["S:MUTE", "S:ENABLE"].includes(a)
   ) {
-
     const v = Number(a === "S:ENABLE");
 
     await q(e, `
@@ -250,7 +268,6 @@ async function changeSettings(e, c, u, a, mid) {
     `, v, v, v, v, String(u)).run();
 
   } else if (a === "S:RESET:YES") {
-
     await q(e, `
       UPDATE customer_settings SET
       language='my',
@@ -263,26 +280,62 @@ async function changeSettings(e, c, u, a, mid) {
       WHERE user_id=?
     `, String(u)).run();
 
-  } else {
-    return;
-  }
+  } else return;
 
   return showSettings(e, c, u, mid);
 }
 
-// GAME SYSTEM
+// GAME AND PACKAGE DATABASE
 
 const game = (e, id) =>
   q(e, "SELECT * FROM games WHERE id=?", id).first();
 
-async function list(
-  e, c, filter = "ACTIVE",
-  page = 0, isAdmin = false
+const pack = (e, id) =>
+  q(e, "SELECT * FROM packages WHERE id=?", id).first();
+
+function validPage(p) {
+  return Number.isInteger(p) && p >= 0 && p <= 1000;
+}
+
+function validName(n) {
+  return n.length > 0 &&
+    n.length <= 60 &&
+    !/[\r\n]/.test(n) &&
+    !n.startsWith("/");
+}
+
+function validPrice(n, zero = false) {
+  return Number.isSafeInteger(n) &&
+    n >= (zero ? 0 : 1) &&
+    n <= 100000000;
+}
+
+function readPrice(s) {
+  if (!/^\d+$/.test(s || "")) return NaN;
+  return Number(s);
+}
+
+function nav(k, r, page, prefix) {
+  const row = [];
+
+  if (page > 0)
+    row.push(b("⬅️ Previous", prefix + (page - 1)));
+
+  if (r.length > 15)
+    row.push(b("Next ➡️", prefix + (page + 1)));
+
+  if (row.length) k.push(row);
+}
+
+// CUSTOMER GAME LIST
+
+async function gameList(
+  e, c, filter = "ACTIVE", page = 0,
+  mode = "CUSTOMER"
 ) {
   if (
-    !["ALL", "ACTIVE", "DISABLED"].includes(filter) ||
-    !Number.isInteger(page) ||
-    page < 0 || page > 1000
+    !validPage(page) ||
+    !["ALL", "ACTIVE", "DISABLED"].includes(filter)
   ) return;
 
   const where =
@@ -296,31 +349,29 @@ async function list(
     LIMIT 16 OFFSET ?
   `, page * 15).all();
 
+  const action =
+    mode === "ADMIN" ? "ADMIN_G_VIEW" :
+    mode === "PACKAGE" ? "ADMIN_P_LIST" : "G";
+
   const k = r.slice(0, 15).map(g => [
     b(
-      `${isAdmin ? (g.active ? "🟢" : "🔴") : "🎮"} ${g.name}`,
-      `${isAdmin ? "ADMIN_G_VIEW" : "G"}:${g.id}`
+      `${mode === "CUSTOMER" ? "🎮" : g.active ? "🟢" : "🔴"} ${g.name}`,
+      action + ":" + g.id +
+      (mode === "PACKAGE" ? ":0" : "")
     )
   ]);
 
-  const nav = [];
+  const prefix =
+    mode === "ADMIN" ? `ADMIN_G_LIST:${filter}:` :
+    mode === "PACKAGE" ? "ADMIN_P_GAMES:" : "GP:";
 
-  const prefix = isAdmin ?
-    `ADMIN_G_LIST:${filter}:` : "GP:";
-
-  if (page) {
-    nav.push(b("⬅️ Previous", prefix + (page - 1)));
-  }
-
-  if (r.length > 15) {
-    nav.push(b("Next ➡️", prefix + (page + 1)));
-  }
-
-  if (nav.length) k.push(nav);
+  nav(k, r, page, prefix);
 
   k.push(
-    isAdmin ?
+    mode === "ADMIN" ?
       back("⬅️ Game Management", "ADMIN_GAMES") :
+    mode === "PACKAGE" ?
+      back("👑 Admin Panel", "ADMIN_HOME") :
       back()
   );
 
@@ -330,7 +381,7 @@ async function list(
   );
 }
 
-async function details(e, c, u, id) {
+async function gameDetails(e, c, u, id) {
   const g = await game(e, id);
 
   if (!g || Number(g.active) !== 1) {
@@ -341,30 +392,107 @@ async function details(e, c, u, id) {
 
   const s = await settings(e, u);
 
-  const text =
+  return display(e, c,
+    Number(s.show_game_images) === 1 ?
+      g.image_file_id : null,
     `🎮 ${g.name}\n\n` +
     `Server ID: ${g.server_required ? "Required" : "Not required"}\n\n` +
-    "📦 Package integration coming next.\n" +
-    "🧪 Demo Only";
-
-  const k = [
-    back("⬅️ Games", "GAMES"),
-    back()
-  ];
-
-  if (
-    g.image_file_id &&
-    Number(s.show_game_images) === 1
-  ) {
-    try {
-      return await photo(e, c, g.image_file_id, text, k);
-    } catch {}
-  }
-
-  return send(e, c, text, k);
+    "🧪 Demo Mode",
+    [
+      [b("💎 View Packages", `PL:${id}:0`)],
+      back("⬅️ Games", "GAMES"),
+      back()
+    ]
+  );
 }
 
-// ADMIN PANEL
+// CUSTOMER PACKAGE LIST
+
+async function packageList(
+  e, c, gid, page = 0, isAdmin = false
+) {
+  if (!validPage(page)) return;
+
+  const g = await game(e, gid);
+
+  if (!g || (!isAdmin && Number(g.active) !== 1)) {
+    return send(e, c, "Game unavailable.");
+  }
+
+  const where = isAdmin ? "" : "AND active=1";
+
+  const { results: r } = await q(e, `
+    SELECT * FROM packages
+    WHERE game_id=? ${where}
+    ORDER BY customer_price,name,id
+    LIMIT 16 OFFSET ?
+  `, gid, page * 15).all();
+
+  const k = r.slice(0, 15).map(p => [
+    b(
+      `${isAdmin ? (p.active ? "🟢" : "🔴") : "💎"} ${p.name} — ${money(p.customer_price)}`,
+      `${isAdmin ? "ADMIN_P_VIEW" : "P"}:${p.id}`
+    )
+  ]);
+
+  nav(k, r, page,
+    `${isAdmin ? "ADMIN_P_LIST" : "PL"}:${gid}:`
+  );
+
+  if (isAdmin) {
+    k.push(
+      [b("➕ Add New Package", `ADMIN_P_ADD:${gid}`)],
+      back("⬅️ Select Game", "ADMIN_PACKAGES"),
+      back("👑 Admin Panel", "ADMIN_HOME")
+    );
+  } else {
+    k.push(
+      back("⬅️ Back to Game", `G:${gid}`),
+      back()
+    );
+  }
+
+  return send(e, c,
+    `🎮 ${g.name}\n\n` +
+    (r.length ?
+      "💎 Select Package" :
+      "No packages available."),
+    k
+  );
+}
+
+async function packageDetails(e, c, u, id) {
+  const p = await pack(e, id);
+  const g = p ? await game(e, p.game_id) : null;
+
+  if (
+    !p || !g ||
+    Number(p.active) !== 1 ||
+    Number(g.active) !== 1
+  ) {
+    return send(e, c, "Package unavailable.", [
+      back("⬅️ Games", "GAMES")
+    ]);
+  }
+
+  const s = await settings(e, u);
+
+  return display(e, c,
+    Number(s.show_package_images) === 1 ?
+      p.image_file_id : null,
+    `🎮 ${g.name}\n\n` +
+    `💎 Package: ${p.name}\n` +
+    `💰 Demo Price: ${money(p.customer_price)}\n\n` +
+    "Order system coming next.\n" +
+    "🧪 No real payment required.",
+    [
+      back("⬅️ Packages", `PL:${g.id}:0`),
+      back()
+    ]
+  );
+}
+
+// PART 2 - ADMIN AND WORKER
 
 async function adminMenu(e, c) {
   return send(e, c,
@@ -375,6 +503,7 @@ async function adminMenu(e, c) {
     "🧪 Demo Mode",
     [
       [b("🎮 Game Management", "ADMIN_GAMES")],
+      [b("💎 Package Management", "ADMIN_PACKAGES")],
       [b("👥 Customer Statistics", "ADMIN_CUSTOMERS")],
       [b("📊 Database Status", "ADMIN_DB")],
       back()
@@ -402,19 +531,15 @@ async function gameMenu(e, c) {
         b("🟢 Active Games", "ADMIN_G_LIST:ACTIVE:0"),
         b("🔴 Disabled Games", "ADMIN_G_LIST:DISABLED:0")
       ],
-      back("🔙 Admin Panel", "ADMIN_HOME")
+      back("👑 Admin Panel", "ADMIN_HOME")
     ]
   );
 }
 
-async function manage(e, c, id) {
+async function manageGame(e, c, id) {
   const g = await game(e, id);
 
-  if (!g) {
-    return send(e, c, "Game not found.", [
-      back("⬅️ Back", "ADMIN_GAMES")
-    ]);
-  }
+  if (!g) return send(e, c, "Game not found.");
 
   return send(e, c,
     "👑 MANAGE GAME\n\n" +
@@ -433,86 +558,177 @@ async function manage(e, c, id) {
         `Server ID: ${g.server_required ? "ON" : "OFF"}`,
         `ADMIN_G_SERVER:${id}:${g.server_required ? 0 : 1}`
       )],
+      [b("💎 Manage Packages", `ADMIN_P_LIST:${id}:0`)],
       [b("🖼 Upload / Change Image", `ADMIN_G_IMAGE:${id}`)],
       [
         b("👁 View Image", `ADMIN_G_PHOTO:${id}`),
         b("🗑 Remove Image", `ADMIN_G_REMOVE:${id}`)
       ],
       back("⬅️ Manage Games", "ADMIN_G_LIST:ALL:0"),
-      back("🔙 Admin Panel", "ADMIN_HOME")
+      back("👑 Admin Panel", "ADMIN_HOME")
     ]
   );
 }
 
-async function adminGame(e, c, a) {
+async function managePackage(e, c, id) {
+  const p = await pack(e, id);
+
+  if (!p) return send(e, c, "Package not found.");
+
+  const g = await game(e, p.game_id);
+
+  return send(e, c,
+    "👑 MANAGE PACKAGE\n\n" +
+    `🎮 Game: ${g?.name || "-"}\n` +
+    `💎 Name: ${p.name}\n` +
+    `ID: ${p.id}\n\n` +
+    `Customer Price: ${money(p.customer_price)}\n` +
+    `Reseller Price: ${p.reseller_price == null ? "Not set" : money(p.reseller_price)}\n` +
+    `Cost Price: ${p.cost_price == null ? "Not set" : money(p.cost_price)}\n\n` +
+    `Status: ${p.active ? "🟢 Active" : "🔴 Disabled"}\n` +
+    `Image: ${p.image_file_id ? "Added" : "Not added"}\n\n` +
+    "🧪 Demo Prices",
+    [
+      [b("✏️ Edit Package Name", `ADMIN_P_NAME:${id}`)],
+      [b("💰 Edit Prices", `ADMIN_P_PRICE:${id}`)],
+      [b(
+        p.active ? "🔴 Disable Package" : "🟢 Enable Package",
+        `ADMIN_P_ACTIVE:${id}:${p.active ? 0 : 1}`
+      )],
+      [b("🖼 Upload / Change Image", `ADMIN_P_IMAGE:${id}`)],
+      [
+        b("👁 View Image", `ADMIN_P_PHOTO:${id}`),
+        b("🗑 Remove Image", `ADMIN_P_REMOVE:${id}`)
+      ],
+      back("⬅️ Packages", `ADMIN_P_LIST:${p.game_id}:0`),
+      back("👑 Admin Panel", "ADMIN_HOME")
+    ]
+  );
+}
+
+// ADMIN CATALOG ACTIONS
+
+async function adminCatalog(e, c, a) {
+  const [t, id, v] = a.split(":");
+
   if (a === "ADMIN_G_ADD") {
     return prompt(e, c,
       "KAVXY_GAME_ADD\n\n" +
-      "Game name ကို Reply ပြန်ပို့ပါ။ (1-60 characters)"
+      "Game name ကို Reply ပြန်ပို့ပါ။"
     );
   }
 
-  const [t, id, v] = a.split(":");
-
   if (t === "ADMIN_G_LIST") {
-    return list(e, c, id, Number(v), true);
+    return gameList(e, c, id, Number(v), "ADMIN");
   }
 
-  const g = await game(e, id);
+  if (t === "ADMIN_P_GAMES") {
+    return gameList(e, c, "ALL", Number(id), "PACKAGE");
+  }
 
-  if (!g) return send(e, c, "Game not found.");
+  if (t === "ADMIN_P_LIST") {
+    return packageList(e, c, id, Number(v), true);
+  }
 
-  switch (t) {
-    case "ADMIN_G_VIEW":
+  if (t === "ADMIN_P_ADD") {
+    const g = await game(e, id);
+
+    if (!g) return send(e, c, "Game not found.");
+
+    return prompt(e, c,
+      `KAVXY_PACKAGE_ADD:${id}\n\n` +
+      `🎮 ${g.name}\n\n` +
+      "Package Name | Customer Price\n\n" +
+      "Example:\n86 Diamonds | 5000"
+    );
+  }
+
+  const isGame = t.startsWith("ADMIN_G_");
+  const table = isGame ? "games" : "packages";
+  const marker = isGame ?
+    "KAVXY_GAME" : "KAVXY_PACKAGE";
+
+  const item = isGame ?
+    await game(e, id) : await pack(e, id);
+
+  const manage = isGame ? manageGame : managePackage;
+  const prefix = isGame ? "ADMIN_G" : "ADMIN_P";
+
+  if (!item) return send(e, c, "Item not found.");
+
+  const action = t.slice(prefix.length + 1);
+
+  switch (action) {
+    case "VIEW":
       return manage(e, c, id);
 
-    case "ADMIN_G_NAME":
+    case "NAME":
       return prompt(e, c,
-        `KAVXY_GAME_NAME:${id}\n\n` +
-        "Game name အသစ် Reply ပြန်ပို့ပါ။"
+        `${marker}_NAME:${id}\n\n` +
+        `Current: ${item.name}\n\n` +
+        "Name အသစ် Reply ပြန်ပို့ပါ။"
       );
 
-    case "ADMIN_G_IMAGE":
+    case "PRICE":
+      if (isGame) return;
+
       return prompt(e, c,
-        `KAVXY_GAME_IMAGE:${id}\n\n` +
-        "Photo အဖြစ် Reply ပြန်ပို့ပါ။"
+        `KAVXY_PACKAGE_PRICE:${id}\n\n` +
+        "Customer | Reseller | Cost\n\n" +
+        "Example:\n5000 | 4500 | 4000\n\n" +
+        "Optional price မသတ်မှတ်လိုပါက - ထည့်ပါ။"
       );
 
-    case "ADMIN_G_ACTIVE":
-    case "ADMIN_G_SERVER":
+    case "ACTIVE":
       if (!["0", "1"].includes(v)) return;
 
-      await q(e, `
-        UPDATE games SET
-        ${t === "ADMIN_G_ACTIVE" ? "active" : "server_required"}=?
-        WHERE id=?
-      `, Number(v), id).run();
+      await q(e,
+        `UPDATE ${table} SET active=? WHERE id=?`,
+        Number(v), id
+      ).run();
 
       break;
 
-    case "ADMIN_G_PHOTO":
-      if (!g.image_file_id) {
-        return send(e, c, "No game image.");
+    case "SERVER":
+      if (!isGame || !["0", "1"].includes(v)) return;
+
+      await q(e,
+        "UPDATE games SET server_required=? WHERE id=?",
+        Number(v), id
+      ).run();
+
+      break;
+
+    case "IMAGE":
+      return prompt(e, c,
+        `${marker}_IMAGE:${id}\n\n` +
+        `🖼 ${item.name}\n\n` +
+        "Photo အဖြစ် Reply ပြန်ပို့ပါ။"
+      );
+
+    case "PHOTO":
+      if (!item.image_file_id) {
+        return send(e, c, "No image.");
       }
 
       try {
         return await photo(
-          e, c, g.image_file_id, g.name,
-          [back("⬅️ Back", `ADMIN_G_VIEW:${id}`)]
+          e, c, item.image_file_id, item.name,
+          [back("⬅️ Back", `${prefix}_VIEW:${id}`)]
         );
       } catch {
         return send(e, c, "Image unavailable.");
       }
 
-    case "ADMIN_G_REMOVE":
+    case "REMOVE":
       return send(e, c, "Remove image?", [[
-        b("✅ Confirm", `ADMIN_G_REMOVEYES:${id}`),
-        b("❌ Cancel", `ADMIN_G_VIEW:${id}`)
+        b("✅ Confirm", `${prefix}_REMOVEYES:${id}`),
+        b("❌ Cancel", `${prefix}_VIEW:${id}`)
       ]]);
 
-    case "ADMIN_G_REMOVEYES":
+    case "REMOVEYES":
       await q(e,
-        "UPDATE games SET image_file_id=NULL WHERE id=?",
+        `UPDATE ${table} SET image_file_id=NULL WHERE id=?`,
         id
       ).run();
 
@@ -525,57 +741,52 @@ async function adminGame(e, c, a) {
   return manage(e, c, id);
 }
 
-// ADMIN INPUT
+// ADMIN REPLY INPUT
 
 async function reply(e, m, updateId) {
+  if (!admin(e, m.from.id)) return;
+
   const r = m.reply_to_message;
 
   if (
     !r?.from?.is_bot ||
-    String(r.from.id) !== String(e.BOT_TOKEN).split(":")[0] ||
+    String(r.from.id) !==
+      String(e.BOT_TOKEN).split(":")[0] ||
     !r.text
   ) return;
 
   const [t, id] =
     r.text.split("\n")[0].trim().split(":");
 
-  if (![
-    "KAVXY_GAME_ADD",
-    "KAVXY_GAME_NAME",
-    "KAVXY_GAME_IMAGE"
-  ].includes(t)) return;
-
   const c = m.chat.id;
   const n = String(m.text || "").trim();
 
-  if (t === "KAVXY_GAME_IMAGE") {
-    const p = m.photo?.at(-1);
+  const allowed = [
+    "KAVXY_GAME_ADD",
+    "KAVXY_GAME_NAME",
+    "KAVXY_GAME_IMAGE",
+    "KAVXY_PACKAGE_ADD",
+    "KAVXY_PACKAGE_NAME",
+    "KAVXY_PACKAGE_PRICE",
+    "KAVXY_PACKAGE_IMAGE"
+  ];
 
-    if (!p?.file_id || Number(p.file_size || 0) > 10000000) {
-      return send(e, c, "Reply with a photo under 10 MB.");
-    }
-
-    if (!await game(e, id)) {
-      return send(e, c, "Game not found.");
-    }
-
-    await q(e,
-      "UPDATE games SET image_file_id=? WHERE id=?",
-      p.file_id, id
-    ).run();
-
-    return manage(e, c, id);
-  }
+  if (!allowed.includes(t)) return;
 
   if (
-    !n || n.length > 60 ||
-    /[\r\n]/.test(n) ||
-    n.startsWith("/")
+    r.date &&
+    Date.now() / 1000 - r.date > 900
   ) {
-    return send(e, c, "Invalid name. Use 1-60 characters.");
+    return send(e, c,
+      "Input expired. Open the admin menu again."
+    );
   }
 
   if (t === "KAVXY_GAME_ADD") {
+    if (!validName(n)) {
+      return send(e, c, "Invalid name. Use 1-60 characters.");
+    }
+
     const key = `G${updateId}`;
 
     await q(e, `
@@ -585,22 +796,118 @@ async function reply(e, m, updateId) {
       ON CONFLICT(id) DO NOTHING
     `, key, n).run();
 
-    return manage(e, c, key);
+    return manageGame(e, c, key);
   }
 
-  if (!await game(e, id)) {
-    return send(e, c, "Game not found.");
+  if (t === "KAVXY_PACKAGE_ADD") {
+    const g = await game(e, id);
+
+    if (!g) return send(e, c, "Game not found.");
+
+    const parts = n.split("|").map(v => v.trim());
+    const name = parts[0];
+    const price = readPrice(parts[1]);
+
+    if (
+      parts.length !== 2 ||
+      !validName(name) ||
+      !validPrice(price)
+    ) {
+      return send(e, c,
+        "Invalid format.\nExample: 86 Diamonds | 5000"
+      );
+    }
+
+    const key = `P${updateId}`;
+
+    await q(e, `
+      INSERT INTO packages
+      (id,game_id,name,customer_price,active)
+      VALUES(?,?,?,?,1)
+      ON CONFLICT(id) DO NOTHING
+    `, key, id, name, price).run();
+
+    return managePackage(e, c, key);
   }
 
-  await q(e,
-    "UPDATE games SET name=? WHERE id=?",
-    n, id
-  ).run();
+  const isGame = t.startsWith("KAVXY_GAME_");
+  const table = isGame ? "games" : "packages";
+  const manage = isGame ? manageGame : managePackage;
+
+  const item = isGame ?
+    await game(e, id) : await pack(e, id);
+
+  if (!item) return send(e, c, "Item not found.");
+
+  if (t.endsWith("_NAME")) {
+    if (!validName(n)) {
+      return send(e, c, "Invalid name. Use 1-60 characters.");
+    }
+
+    await q(e,
+      `UPDATE ${table} SET name=? WHERE id=?`,
+      n, id
+    ).run();
+
+  } else if (t.endsWith("_IMAGE")) {
+    const p = m.photo?.at(-1);
+
+    if (
+      !p?.file_id ||
+      Number(p.file_size || 0) > 10000000
+    ) {
+      return send(e, c, "Reply with a photo under 10 MB.");
+    }
+
+    await q(e,
+      `UPDATE ${table} SET image_file_id=? WHERE id=?`,
+      p.file_id, id
+    ).run();
+
+  } else if (t === "KAVXY_PACKAGE_PRICE") {
+    const parts = n.split("|").map(v => v.trim());
+
+    if (parts.length !== 3) {
+      return send(e, c,
+        "Use: Customer | Reseller | Cost"
+      );
+    }
+
+    const cp = readPrice(parts[0]);
+
+    const rp = parts[1] === "-" ?
+      null : readPrice(parts[1]);
+
+    const cost = parts[2] === "-" ?
+      null : readPrice(parts[2]);
+
+    if (
+      !validPrice(cp) ||
+      (rp !== null && !validPrice(rp)) ||
+      (cost !== null && !validPrice(cost, true)) ||
+      (rp !== null && rp > cp) ||
+      (cost !== null && cost > cp) ||
+      (rp !== null && cost !== null && cost > rp)
+    ) {
+      return send(e, c,
+        "Invalid prices.\n\n" +
+        "Cost <= Reseller <= Customer"
+      );
+    }
+
+    await q(e, `
+      UPDATE packages SET
+      customer_price=?,
+      reseller_price=?,
+      cost_price=?
+      WHERE id=?
+    `, cp, rp, cost, id).run();
+  }
 
   return manage(e, c, id);
 }
 
-// UPDATE HANDLER
+// TELEGRAM UPDATE HANDLER
 
 async function handle(e, x) {
   const m = x.message;
@@ -625,9 +932,8 @@ async function handle(e, x) {
     if (["/start", "/account", "/settings"].includes(a)) {
       const s = await register(e, u);
 
-      if (s.status !== "ACTIVE") {
+      if (s.status !== "ACTIVE")
         return send(e, c, "Account unavailable.");
-      }
 
       if (a === "/account")
         return account(e, c, u.id);
@@ -674,8 +980,12 @@ async function handle(e, x) {
       return send(e, c, "Account unavailable.");
   }
 
-  if (a.startsWith("ADMIN_G_"))
-    return adminGame(e, c, a);
+  if (
+    a.startsWith("ADMIN_G_") ||
+    a.startsWith("ADMIN_P_")
+  ) {
+    return adminCatalog(e, c, a);
+  }
 
   if (a.startsWith("S:"))
     return changeSettings(
@@ -683,10 +993,19 @@ async function handle(e, x) {
     );
 
   if (a.startsWith("G:"))
-    return details(e, c, u.id, a.slice(2));
+    return gameDetails(e, c, u.id, a.slice(2));
 
   if (a.startsWith("GP:"))
-    return list(e, c, "ACTIVE", Number(a.slice(3)));
+    return gameList(e, c, "ACTIVE", Number(a.slice(3)));
+
+  if (a.startsWith("PL:")) {
+    const [, gid, page] = a.split(":");
+
+    return packageList(e, c, gid, Number(page));
+  }
+
+  if (a.startsWith("P:"))
+    return packageDetails(e, c, u.id, a.slice(2));
 
   switch (a) {
     case "HOME":
@@ -699,7 +1018,7 @@ async function handle(e, x) {
       return showSettings(e, c, u.id);
 
     case "GAMES":
-      return list(e, c);
+      return gameList(e, c);
 
     case "ABOUT":
       return send(e, c,
@@ -713,11 +1032,14 @@ async function handle(e, x) {
     case "ADMIN_GAMES":
       return gameMenu(e, c);
 
+    case "ADMIN_PACKAGES":
+      return gameList(e, c, "ALL", 0, "PACKAGE");
+
     case "ADMIN_DB":
       await q(e, "SELECT 1").first();
 
       return send(e, c, "🗄 D1 Database: Connected", [
-        back("Admin Panel", "ADMIN_HOME")
+        back("👑 Admin Panel", "ADMIN_HOME")
       ]);
 
     case "ADMIN_CUSTOMERS": {
@@ -735,14 +1057,14 @@ async function handle(e, x) {
         `Resellers: ${s.resellers || 0}`,
         [
           [b("🔄 Refresh", "ADMIN_CUSTOMERS")],
-          back("Admin Panel", "ADMIN_HOME")
+          back("👑 Admin Panel", "ADMIN_HOME")
         ]
       );
     }
   }
 }
 
-// HEALTH CHECK
+// SYSTEM HEALTH CHECK
 
 async function health(e) {
   let database = "Connection failed";
@@ -750,6 +1072,7 @@ async function health(e) {
   let customerSystem = "Not ready";
   let settingsSystem = "Not ready";
   let gameSystem = "Not ready";
+  let packageSystem = "Not ready";
 
   const configured = !!(
     e.BOT_TOKEN &&
@@ -786,6 +1109,15 @@ async function health(e) {
 
     gameSystem = "Ready";
 
+    await q(e, `
+      SELECT id,game_id,name,
+      customer_price,reseller_price,cost_price,
+      image_file_id,active,created_at
+      FROM packages LIMIT 1
+    `).first();
+
+    packageSystem = "Ready";
+
   } catch {
     console.error("Database schema check failed");
   }
@@ -803,8 +1135,12 @@ async function health(e) {
     configured &&
     database === "Connected" &&
     telegram === "Connected" &&
-    [customerSystem, settingsSystem, gameSystem]
-      .every(v => v === "Ready");
+    [
+      customerSystem,
+      settingsSystem,
+      gameSystem,
+      packageSystem
+    ].every(v => v === "Ready");
 
   return Response.json({
     success,
@@ -817,6 +1153,7 @@ async function health(e) {
     customerSystem,
     settingsSystem,
     gameSystem,
+    packageSystem,
     mode: "DEMO"
   }, {
     status: success ? 200 : 503,
