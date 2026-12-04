@@ -1,0 +1,531 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Kavxy Pay</title>
+
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+<style>
+*{box-sizing:border-box}
+:root{
+--bg:#091222;
+--panel:#14233c;
+--border:#263b5c;
+--blue:#60a5fa;
+--muted:#9cabc2;
+}
+body{
+margin:0;
+background:var(--bg);
+color:#fff;
+font-family:Arial,sans-serif;
+padding:18px 16px 110px;
+}
+header{
+display:flex;
+align-items:center;
+gap:12px;
+margin-bottom:22px;
+}
+.logo{
+width:50px;
+height:50px;
+border-radius:15px;
+background:linear-gradient(135deg,#ff456f,#be123c);
+display:grid;
+place-items:center;
+font-size:32px;
+font-weight:900;
+font-style:italic;
+}
+h1,h2,h3,p{margin:0}
+h2{font-size:23px}
+h3{font-size:17px}
+small,.muted{color:var(--muted)}
+button{
+font:inherit;
+color:white;
+border:0;
+cursor:pointer;
+}
+.refresh{
+margin-left:auto;
+background:var(--panel);
+border-radius:12px;
+padding:12px;
+}
+.balance{
+position:relative;
+overflow:hidden;
+border:1px solid #647cff;
+background:linear-gradient(
+125deg,#0284c7,#1743bb,#7028c5);
+padding:24px 20px;
+border-radius:23px;
+box-shadow:0 12px 35px #0004;
+}
+.balance:after{
+content:"K";
+position:absolute;
+right:12px;
+bottom:-28px;
+font-size:150px;
+font-style:italic;
+font-weight:900;
+color:#ffffff12;
+pointer-events:none;
+}
+.amount{
+position:relative;
+z-index:1;
+font-weight:800;
+font-size:clamp(27px,8vw,38px);
+margin:16px 0;
+}
+.tag{
+display:inline-block;
+border-radius:25px;
+background:#ffffff20;
+padding:7px 12px;
+font-size:11px;
+}
+.actions{
+display:grid;
+grid-template-columns:repeat(3,1fr);
+gap:10px;
+margin:20px 0;
+}
+.tile{
+background:var(--panel);
+border:1px solid var(--border);
+border-radius:16px;
+padding:18px 4px;
+font-size:12px;
+}
+.tile span{
+display:block;
+font-size:27px;
+margin-bottom:9px;
+}
+.panel{
+background:var(--panel);
+border:1px solid var(--border);
+padding:18px;
+border-radius:18px;
+margin:16px 0;
+}
+.panelhead{
+display:flex;
+justify-content:space-between;
+align-items:center;
+gap:10px;
+}
+.link{
+background:none;
+color:var(--blue);
+font-size:13px;
+padding:5px;
+}
+.item{
+padding:14px 0;
+border-bottom:1px solid var(--border);
+white-space:pre-line;
+overflow-wrap:anywhere;
+line-height:1.6;
+font-size:14px;
+}
+.item:last-child{border-bottom:0}
+.empty{
+text-align:center;
+color:var(--muted);
+padding:30px 6px;
+line-height:1.6;
+font-size:14px;
+}
+nav{
+position:fixed;
+bottom:0;
+left:0;
+right:0;
+display:grid;
+grid-template-columns:repeat(4,1fr);
+padding:10px 8px;
+padding-bottom:calc(10px + env(safe-area-inset-bottom));
+background:#101d32;
+border-top:1px solid var(--border);
+z-index:10;
+}
+nav button{
+background:transparent;
+color:var(--muted);
+padding:10px 2px;
+border-radius:14px;
+font-size:12px;
+}
+nav button span{
+display:block;
+font-size:23px;
+margin-bottom:5px;
+}
+nav button.active{
+background:#17418a;
+color:white;
+}
+.status{
+font-size:12px;
+line-height:1.5;
+color:#a8bad5;
+margin-bottom:14px;
+}
+.game{
+display:block;
+width:100%;
+text-align:left;
+background:#1e3454;
+border-radius:12px;
+padding:14px;
+margin-top:10px;
+}
+.notice{
+font-size:12px;
+line-height:1.6;
+color:#a8bad5;
+margin-top:16px;
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<div class="logo">K</div>
+<div>
+<h2>KAVXY PAY</h2>
+<small>Demo Game Shop</small>
+</div>
+<button class="refresh" id="refresh">↻</button>
+</header>
+
+<div class="status" id="status">
+Connecting...
+</div>
+
+<main id="app"></main>
+
+<nav>
+<button data-page="home">
+<span>⌂</span>Home
+</button>
+<button data-page="orders">
+<span>📦</span>Orders
+</button>
+<button data-page="history">
+<span>◷</span>History
+</button>
+<button data-page="profile">
+<span>👤</span>Profile
+</button>
+</nav>
+
+<script>
+const tg=window.Telegram?.WebApp;
+tg?.ready();
+tg?.expand();
+
+const root=document.getElementById("app");
+const status=document.getElementById("status");
+
+let data=null;
+let page="home";
+
+const format=n=>
+Number(n).toLocaleString("en-US",{
+minimumFractionDigits:2,
+maximumFractionDigits:2
+})+" Ks";
+
+function el(tag,cls,text){
+const e=document.createElement(tag);
+if(cls)e.className=cls;
+if(text!==undefined)e.textContent=String(text);
+return e;
+}
+
+function button(text,cls,action){
+const e=el("button",cls,text);
+e.onclick=action;
+return e;
+}
+
+function panel(title){
+const p=el("section","panel");
+p.append(el("h3","",title));
+root.append(p);
+return p;
+}
+
+function row(p,text){
+p.append(el("div","item",text));
+}
+
+function empty(p,text){
+p.append(el("div","empty",text));
+}
+
+function balanceCard(){
+const card=el("section","balance");
+
+card.append(
+el("div","","Available Demo Balance"),
+el("div","amount",
+data?.wallet?
+format(data.wallet.balance):"—"),
+el("div","tag","Virtual credits only")
+);
+
+root.append(card);
+}
+
+function transactions(p,items){
+if(!items.length){
+empty(p,"No transactions yet");
+return;
+}
+
+for(const t of items){
+const sign=t.type==="REFUND"?"+":"−";
+
+row(p,
+t.type+"   "+sign+format(t.amount)+
+"\n"+t.created_at+" UTC");
+}
+}
+
+function home(){
+balanceCard();
+
+const actions=el("div","actions");
+
+const tiles=[
+["🎮","Game Top Up","games"],
+["📦","My Orders","orders"],
+["💳","Wallet","wallet"],
+["👤","My Account","profile"],
+["⚙️","Settings","settings"],
+["📢","Announcements","news"]
+];
+
+for(const [icon,name,target] of tiles){
+const b=button("","tile",()=>show(target));
+b.append(el("span","",icon),el("div","",name));
+actions.append(b);
+}
+
+root.append(actions);
+
+const p=el("section","panel");
+const h=el("div","panelhead");
+
+h.append(
+el("h3","","Recent Transactions"),
+button("View all →","link",()=>show("history"))
+);
+
+p.append(h);
+root.append(p);
+
+transactions(p,(data?.transactions||[]).slice(0,3));
+}
+
+function show(next){
+page=next;
+root.replaceChildren();
+
+document.querySelectorAll("nav button")
+.forEach(b=>b.classList.toggle(
+"active",b.dataset.page===page
+));
+
+if(!data){
+home();
+return;
+}
+
+switch(page){
+
+case "home":
+home();
+break;
+
+case "wallet":{
+balanceCard();
+const p=panel("Demo Wallet");
+
+if(!data.wallet){
+empty(p,"Open /wallet in Telegram to initialize your demo wallet.");
+}else{
+row(p,"Status: "+data.wallet.status);
+}
+
+row(p,"Virtual credits only. No deposits or withdrawals.");
+
+p.append(button(
+"Transaction History","game",
+()=>show("history")
+));
+break;
+}
+
+case "orders":{
+const p=panel("My Demo Orders");
+
+if(!data.orders.length)
+empty(p,"No orders yet");
+
+for(const o of data.orders){
+row(p,
+o.game_name+" · "+o.package_name+
+"\n"+format(o.total_price)+
+"\n"+o.status+
+"\n"+o.id);
+}
+break;
+}
+
+case "history":{
+const p=panel("Transaction History");
+transactions(p,data.transactions);
+break;
+}
+
+case "profile":{
+const p=panel("My Account");
+
+row(p,"Name: "+data.profile.first_name);
+row(p,"Role: "+data.profile.role);
+row(p,"Status: "+data.profile.status);
+row(p,"Joined: "+data.profile.created_at);
+break;
+}
+
+case "settings":{
+const p=panel("My Settings");
+
+for(const [key,value] of Object.entries(data.settings)){
+row(p,key.replaceAll("_"," ")+": "+
+(value===1?"ON":value===0?"OFF":value));
+}
+
+row(p,"Change settings using /settings in Telegram.");
+break;
+}
+
+case "news":{
+const p=panel("Announcements");
+
+if(!data.news.length)
+empty(p,"No announcements");
+
+for(const a of data.news)
+row(p,a.category+"\n"+a.message);
+
+break;
+}
+
+case "games":{
+const p=panel("Select Game");
+
+if(!data.games.length)
+empty(p,"No games available");
+
+for(const g of data.games){
+p.append(button(
+"🎮 "+g.name,"game",
+()=>packages(g)
+));
+}
+break;
+}
+}
+
+root.append(el("p","notice",
+"KAVXY DEMO ONLY • No real payments or game fulfillment."
+));
+}
+
+function packages(game){
+root.replaceChildren();
+
+const p=panel(game.name);
+
+const items=data.packages.filter(
+x=>x.game_id===game.id
+);
+
+if(!items.length)
+empty(p,"No packages available");
+
+for(const item of items){
+row(p,item.name+"\n"+format(item.price)+" • DEMO");
+}
+
+row(p,"Create demo orders using the Telegram bot.");
+
+p.append(
+button("Back to Games","game",()=>show("games")),
+button("Return to Bot","game",()=>tg?.close())
+);
+}
+
+async function load(){
+if(!tg?.initData){
+status.textContent=
+"Preview only. Open this app from Telegram.";
+show("home");
+return;
+}
+
+status.textContent="Connecting...";
+
+try{
+const res=await fetch("/mini/api",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+initData:tg.initData
+}),
+cache:"no-store"
+});
+
+const result=await res.json();
+
+if(!res.ok||!result.success)
+throw new Error(result.message||"Connection failed");
+
+data=result;
+status.textContent="● Connected • DEMO MODE";
+show(page);
+
+}catch(err){
+data=null;
+status.textContent=err.message;
+show("home");
+}
+}
+
+document.querySelectorAll("nav button")
+.forEach(b=>{
+b.onclick=()=>show(b.dataset.page);
+});
+
+document.getElementById("refresh").onclick=load;
+
+show("home");
+load();
+</script>
+
+</body>
+  </html>
