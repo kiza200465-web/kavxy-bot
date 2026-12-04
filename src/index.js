@@ -1,7 +1,7 @@
-// KAVXY V6.2.11 - DEMO ONLY
-// PART 1
+// KAVXY V6.2.12 - DEMO ONLY
+// PART 1 - CUSTOMER AND VALIDATION
 
-const VERSION = "6.2.11";
+const VERSION = "6.2.12";
 
 const fields = {
   announcements: "📢 Announcements",
@@ -33,6 +33,8 @@ function q(e, sql, ...values) {
   const stmt = e.DB.prepare(sql);
   return values.length ? stmt.bind(...values) : stmt;
 }
+
+// TELEGRAM API
 
 async function tg(e, method, data = {}) {
   const r = await fetch(
@@ -155,6 +157,9 @@ async function home(e, c, u) {
 async function account(e, c, u) {
   const a = await customer(e, u);
 
+  if (!a)
+    return send(e, c, "Account not found.");
+
   return send(e, c,
     "👤 MY ACCOUNT\n\n" +
     `Name: ${a.first_name || "-"}\n` +
@@ -171,7 +176,7 @@ async function account(e, c, u) {
   );
 }
 
-// SETTINGS SYSTEM
+// CUSTOMER SETTINGS
 
 async function showSettings(e, c, u, mid) {
   const s = await settings(e, u);
@@ -294,11 +299,13 @@ const pack = (e, id) =>
   q(e, "SELECT * FROM packages WHERE id=?", id).first();
 
 function validPage(p) {
-  return Number.isInteger(p) && p >= 0 && p <= 1000;
+  return Number.isInteger(p) &&
+    p >= 0 && p <= 1000;
 }
 
 function validName(n) {
-  return n.length > 0 &&
+  return typeof n === "string" &&
+    n.length > 0 &&
     n.length <= 60 &&
     !/[\r\n]/.test(n) &&
     !n.startsWith("/");
@@ -311,7 +318,9 @@ function validPrice(n, zero = false) {
 }
 
 function readPrice(s) {
-  if (!/^\d+$/.test(s || "")) return NaN;
+  if (!/^\d+$/.test(s || ""))
+    return NaN;
+
   return Number(s);
 }
 
@@ -376,7 +385,9 @@ async function gameList(
   );
 
   return send(e, c,
-    r.length ? "🎮 Select a game." : "No games found.",
+    r.length ?
+      "🎮 Select a game." :
+      "No games found.",
     k
   );
 }
@@ -415,7 +426,10 @@ async function packageList(
 
   const g = await game(e, gid);
 
-  if (!g || (!isAdmin && Number(g.active) !== 1)) {
+  if (
+    !g ||
+    (!isAdmin && Number(g.active) !== 1)
+  ) {
     return send(e, c, "Game unavailable.");
   }
 
@@ -461,20 +475,30 @@ async function packageList(
   );
 }
 
-async function packageDetails(e, c, u, id) {
+async function validationPackage(e, id) {
   const p = await pack(e, id);
-  const g = p ? await game(e, p.game_id) : null;
 
-  if (
-    !p || !g ||
-    Number(p.active) !== 1 ||
-    Number(g.active) !== 1
-  ) {
+  if (!p || Number(p.active) !== 1)
+    return null;
+
+  const g = await game(e, p.game_id);
+
+  if (!g || Number(g.active) !== 1)
+    return null;
+
+  return { p, g };
+}
+
+async function packageDetails(e, c, u, id) {
+  const item = await validationPackage(e, id);
+
+  if (!item) {
     return send(e, c, "Package unavailable.", [
       back("⬅️ Games", "GAMES")
     ]);
   }
 
+  const { p, g } = item;
   const s = await settings(e, u);
 
   return display(e, c,
@@ -483,10 +507,308 @@ async function packageDetails(e, c, u, id) {
     `🎮 ${g.name}\n\n` +
     `💎 Package: ${p.name}\n` +
     `💰 Demo Price: ${money(p.customer_price)}\n\n` +
-    "Order system coming next.\n" +
+    "Enter a demo game account to continue.\n" +
     "🧪 No real payment required.",
     [
+      [b("🆔 Enter Game ID", `V:${p.id}`)],
       back("⬅️ Packages", `PL:${g.id}:0`),
+      back()
+    ]
+  );
+}
+
+// ========================================
+// GAME ACCOUNT VALIDATION
+// ========================================
+
+function normalizeDigits(input) {
+  return String(input || "")
+    .replace(/[၀-၉]/g, digit =>
+      String(digit.charCodeAt(0) - 0x1040)
+    )
+    .trim();
+}
+
+function parseGameAccount(input, serverRequired) {
+  const text = normalizeDigits(input);
+
+  if (!text || text.length > 80) {
+    return {
+      ok: false,
+      status: "INVALID_INPUT"
+    };
+  }
+
+  let match;
+
+  if (serverRequired) {
+    match =
+      text.match(
+        /^(\d{5,20})[ \t]*\([ \t]*(\d{1,10})[ \t]*\)$/
+      ) ||
+      text.match(
+        /^(\d{5,20})[ \t,\/-]+(\d{1,10})$/
+      );
+
+    if (!match) {
+      return {
+        ok: false,
+        status: "INVALID_INPUT"
+      };
+    }
+
+    return {
+      ok: true,
+      userId: match[1],
+      serverId: match[2],
+      status: "FORMAT_VALID",
+      verificationStatus: "UNVERIFIED"
+    };
+  }
+
+  match = text.match(/^(\d{5,20})$/);
+
+  if (!match) {
+    return {
+      ok: false,
+      status: "INVALID_INPUT"
+    };
+  }
+
+  return {
+    ok: true,
+    userId: match[1],
+    serverId: null,
+    status: "FORMAT_VALID",
+    verificationStatus: "UNVERIFIED"
+  };
+}
+
+// ACCOUNT INPUT MENU
+
+async function showGameAccountInput(e, c, id) {
+  const item = await validationPackage(e, id);
+
+  if (!item) {
+    return send(e, c, "Package unavailable.", [
+      back("⬅️ Games", "GAMES")
+    ]);
+  }
+
+  const { p, g } = item;
+
+  const required = Number(g.server_required) === 1;
+
+  const text =
+    `KAVXY_VALIDATE:${p.id}\n\n` +
+    "🆔 GAME ACCOUNT INPUT\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `🎮 Game: ${g.name}\n` +
+    `💎 Package: ${p.name}\n\n` +
+    (required ?
+      "Demo User ID နှင့် Server ID ထည့်ပါ။\n\n" +
+      "Example: 123456789 (1234)" :
+      "Demo User ID ထည့်ပါ။\n\n" +
+      "Example: 123456789") +
+    "\n\nမြန်မာဂဏန်းများလည်း အသုံးပြုနိုင်ပါတယ်။\n" +
+    "ဒီ Message ကို Reply ပြန်ပို့ပါ။\n\n" +
+    "🧪 Use sample IDs only.\n" +
+    "Never send passwords or OTP codes.";
+
+  return prompt(e, c, text);
+}
+
+// ACCOUNT PREVIEW
+
+async function showValidationPreview(e, c, id, result) {
+  const item = await validationPackage(e, id);
+
+  if (!item) {
+    return send(e, c, "Package unavailable.", [
+      back("⬅️ Games", "GAMES")
+    ]);
+  }
+
+  const { p, g } = item;
+
+  const required = Number(g.server_required) === 1;
+
+  const raw = result.serverId ?
+    `${result.userId} (${result.serverId})` :
+    result.userId;
+
+  const checked = parseGameAccount(raw, required);
+
+  if (!checked.ok) {
+    return showGameAccountInput(e, c, id);
+  }
+
+  const action =
+    `VC:${p.id}:${checked.userId}:${checked.serverId || "-"}`;
+
+  if (new TextEncoder().encode(action).length > 64) {
+    return send(e, c,
+      "Input unavailable. Please select another package.",
+      [back()]
+    );
+  }
+
+  const text =
+    "🔍 ACCOUNT VALIDATION\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `🎮 Game: ${g.name}\n` +
+    `💎 Package: ${p.name}\n` +
+    `🆔 User ID: ${checked.userId}\n` +
+    `🌐 Server ID: ${checked.serverId || "Not required"}\n` +
+    `💰 Demo Price: ${money(p.customer_price)}\n\n` +
+    "✅ ID Format: VALID\n" +
+    "⚠️ Game Account: UNVERIFIED\n" +
+    "Nickname: Not checked\n" +
+    "Region: Not checked\n\n" +
+    "Official account lookup is unavailable.\n" +
+    "🧪 Demo Validation Only";
+
+  return send(e, c, text, [
+    [b("✅ Confirm Account", action)],
+    [b("✏️ Change ID", `V:${id}`)],
+    back("❌ Cancel", `P:${id}`)
+  ]);
+}
+
+// ACCOUNT INPUT REPLY HANDLER
+
+async function handleGameAccountReply(e, m) {
+  if (
+    m?.chat?.type !== "private" ||
+    !m.from ||
+    String(m.chat.id) !== String(m.from.id)
+  ) return false;
+
+  const r = m.reply_to_message;
+
+  if (
+    !r?.from?.is_bot ||
+    !r.text ||
+    String(r.from.id) !==
+      String(e.BOT_TOKEN).split(":")[0]
+  ) return false;
+
+  const marker = r.text.split("\n")[0].trim();
+
+  if (!marker.startsWith("KAVXY_VALIDATE:"))
+    return false;
+
+  const c = m.chat.id;
+
+  const id = marker.slice("KAVXY_VALIDATE:".length);
+
+  const user = await register(e, m.from);
+
+  if (user.status !== "ACTIVE") {
+    await send(e, c, "Account unavailable.");
+    return true;
+  }
+
+  if (
+    !r.date ||
+    Date.now() / 1000 - r.date > 900
+  ) {
+    await send(e, c,
+      "Input expired. Please enter the ID again.",
+      [
+        [b("🆔 Enter Again", `V:${id}`)],
+        back()
+      ]
+    );
+
+    return true;
+  }
+
+  const item = await validationPackage(e, id);
+
+  if (!item) {
+    await send(e, c,
+      "Package unavailable.",
+      [back("⬅️ Games", "GAMES")]
+    );
+
+    return true;
+  }
+
+  const required =
+    Number(item.g.server_required) === 1;
+
+  const result =
+    parseGameAccount(m.text, required);
+
+  if (!result.ok) {
+    await send(e, c,
+      "❌ INVALID ID FORMAT\n\n" +
+      (required ?
+        "Example: 123456789 (1234)" :
+        "Example: 123456789") +
+      "\n\nDemo ID ကို မှန်ကန်စွာ ပြန်ထည့်ပါ။",
+      [
+        [b("🔄 Try Again", `V:${id}`)],
+        back("❌ Cancel", `P:${id}`)
+      ]
+    );
+
+    return true;
+  }
+
+  await showValidationPreview(e, c, id, result);
+
+  return true;
+}
+
+// CONFIRM DEMO ACCOUNT
+
+async function confirmDemoAccount(e, c, action) {
+  const parts = action.split(":");
+
+  if (parts.length !== 4)
+    return;
+
+  const [, id, uid, sid] = parts;
+
+  const item = await validationPackage(e, id);
+
+  if (!item) {
+    return send(e, c,
+      "Package unavailable.",
+      [back("⬅️ Games", "GAMES")]
+    );
+  }
+
+  const required =
+    Number(item.g.server_required) === 1;
+
+  const raw = sid === "-" ?
+    uid : `${uid} (${sid})`;
+
+  const result =
+    parseGameAccount(raw, required);
+
+  if (!result.ok) {
+    return showGameAccountInput(e, c, id);
+  }
+
+  return send(e, c,
+    "✅ DEMO ACCOUNT INPUT CONFIRMED\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `🎮 Game: ${item.g.name}\n` +
+    `💎 Package: ${item.p.name}\n` +
+    `🆔 User ID: ${result.userId}\n` +
+    `🌐 Server ID: ${result.serverId || "-"}\n\n` +
+    `💰 Current Demo Price: ${money(item.p.customer_price)}\n\n` +
+    "Format Status: VALID\n" +
+    "Verification: UNVERIFIED\n\n" +
+    "🧪 No order or payment created.\n" +
+    "Order integration coming in V6.2.13.",
+    [
+      [b("✏️ Change ID", `V:${id}`)],
+      back("⬅️ Package", `P:${id}`),
       back()
     ]
   );
@@ -539,7 +861,8 @@ async function gameMenu(e, c) {
 async function manageGame(e, c, id) {
   const g = await game(e, id);
 
-  if (!g) return send(e, c, "Game not found.");
+  if (!g)
+    return send(e, c, "Game not found.");
 
   return send(e, c,
     "👑 MANAGE GAME\n\n" +
@@ -573,7 +896,8 @@ async function manageGame(e, c, id) {
 async function managePackage(e, c, id) {
   const p = await pack(e, id);
 
-  if (!p) return send(e, c, "Package not found.");
+  if (!p)
+    return send(e, c, "Package not found.");
 
   const g = await game(e, p.game_id);
 
@@ -609,6 +933,9 @@ async function managePackage(e, c, id) {
 // ADMIN CATALOG ACTIONS
 
 async function adminCatalog(e, c, a) {
+  if (!admin(e, c))
+    return send(e, c, "⛔ Access denied.");
+
   const [t, id, v] = a.split(":");
 
   if (a === "ADMIN_G_ADD") {
@@ -633,7 +960,8 @@ async function adminCatalog(e, c, a) {
   if (t === "ADMIN_P_ADD") {
     const g = await game(e, id);
 
-    if (!g) return send(e, c, "Game not found.");
+    if (!g)
+      return send(e, c, "Game not found.");
 
     return prompt(e, c,
       `KAVXY_PACKAGE_ADD:${id}\n\n` +
@@ -645,16 +973,21 @@ async function adminCatalog(e, c, a) {
 
   const isGame = t.startsWith("ADMIN_G_");
   const table = isGame ? "games" : "packages";
+
   const marker = isGame ?
     "KAVXY_GAME" : "KAVXY_PACKAGE";
 
   const item = isGame ?
     await game(e, id) : await pack(e, id);
 
-  const manage = isGame ? manageGame : managePackage;
-  const prefix = isGame ? "ADMIN_G" : "ADMIN_P";
+  const manage = isGame ?
+    manageGame : managePackage;
 
-  if (!item) return send(e, c, "Item not found.");
+  const prefix = isGame ?
+    "ADMIN_G" : "ADMIN_P";
+
+  if (!item)
+    return send(e, c, "Item not found.");
 
   const action = t.slice(prefix.length + 1);
 
@@ -690,7 +1023,10 @@ async function adminCatalog(e, c, a) {
       break;
 
     case "SERVER":
-      if (!isGame || !["0", "1"].includes(v)) return;
+      if (
+        !isGame ||
+        !["0", "1"].includes(v)
+      ) return;
 
       await q(e,
         "UPDATE games SET server_required=? WHERE id=?",
@@ -774,7 +1110,7 @@ async function reply(e, m, updateId) {
   if (!allowed.includes(t)) return;
 
   if (
-    r.date &&
+    !r.date ||
     Date.now() / 1000 - r.date > 900
   ) {
     return send(e, c,
@@ -784,7 +1120,9 @@ async function reply(e, m, updateId) {
 
   if (t === "KAVXY_GAME_ADD") {
     if (!validName(n)) {
-      return send(e, c, "Invalid name. Use 1-60 characters.");
+      return send(e, c,
+        "Invalid name. Use 1-60 characters."
+      );
     }
 
     const key = `G${updateId}`;
@@ -802,7 +1140,8 @@ async function reply(e, m, updateId) {
   if (t === "KAVXY_PACKAGE_ADD") {
     const g = await game(e, id);
 
-    if (!g) return send(e, c, "Game not found.");
+    if (!g)
+      return send(e, c, "Game not found.");
 
     const parts = n.split("|").map(v => v.trim());
     const name = parts[0];
@@ -832,16 +1171,21 @@ async function reply(e, m, updateId) {
 
   const isGame = t.startsWith("KAVXY_GAME_");
   const table = isGame ? "games" : "packages";
-  const manage = isGame ? manageGame : managePackage;
+
+  const manage = isGame ?
+    manageGame : managePackage;
 
   const item = isGame ?
     await game(e, id) : await pack(e, id);
 
-  if (!item) return send(e, c, "Item not found.");
+  if (!item)
+    return send(e, c, "Item not found.");
 
   if (t.endsWith("_NAME")) {
     if (!validName(n)) {
-      return send(e, c, "Invalid name. Use 1-60 characters.");
+      return send(e, c,
+        "Invalid name. Use 1-60 characters."
+      );
     }
 
     await q(e,
@@ -856,7 +1200,9 @@ async function reply(e, m, updateId) {
       !p?.file_id ||
       Number(p.file_size || 0) > 10000000
     ) {
-      return send(e, c, "Reply with a photo under 10 MB.");
+      return send(e, c,
+        "Reply with a photo under 10 MB."
+      );
     }
 
     await q(e,
@@ -907,7 +1253,9 @@ async function reply(e, m, updateId) {
   return manage(e, c, id);
 }
 
+// ========================================
 // TELEGRAM UPDATE HANDLER
+// ========================================
 
 async function handle(e, x) {
   const m = x.message;
@@ -921,7 +1269,9 @@ async function handle(e, x) {
     const u = m.from;
 
     const a = String(m.text || "")
-      .trim().split(/\s+/)[0].split("@")[0];
+      .trim()
+      .split(/\s+/)[0]
+      .split("@")[0];
 
     if (a === "/admin") {
       return admin(e, u.id) ?
@@ -929,11 +1279,16 @@ async function handle(e, x) {
         send(e, c, "⛔ Access denied.");
     }
 
-    if (["/start", "/account", "/settings"].includes(a)) {
+    if (
+      ["/start", "/account", "/settings"].includes(a)
+    ) {
       const s = await register(e, u);
 
-      if (s.status !== "ACTIVE")
-        return send(e, c, "Account unavailable.");
+      if (s.status !== "ACTIVE") {
+        return send(e, c,
+          "Account unavailable."
+        );
+      }
 
       if (a === "/account")
         return account(e, c, u.id);
@@ -944,8 +1299,18 @@ async function handle(e, x) {
       return home(e, c, u);
     }
 
-    if (admin(e, u.id))
+    // GAME ACCOUNT INPUT
+
+    const handled =
+      await handleGameAccountReply(e, m);
+
+    if (handled) return;
+
+    // ADMIN INPUT
+
+    if (admin(e, u.id)) {
       return reply(e, m, x.update_id);
+    }
 
     return;
   }
@@ -963,22 +1328,33 @@ async function handle(e, x) {
   if (
     cb.message?.chat?.type !== "private" ||
     !cb.from ||
-    String(cb.message.chat.id) !== String(cb.from.id)
+    String(cb.message.chat.id) !==
+      String(cb.from.id)
   ) return;
 
   const c = cb.message.chat.id;
   const u = cb.from;
   const a = cb.data || "";
 
+  // AUTHORIZATION
+
   if (a.startsWith("ADMIN_")) {
-    if (!admin(e, u.id))
-      return send(e, c, "⛔ Access denied.");
+    if (!admin(e, u.id)) {
+      return send(e, c,
+        "⛔ Access denied."
+      );
+    }
   } else {
     const s = await register(e, u);
 
-    if (s.status !== "ACTIVE")
-      return send(e, c, "Account unavailable.");
+    if (s.status !== "ACTIVE") {
+      return send(e, c,
+        "Account unavailable."
+      );
+    }
   }
+
+  // ADMIN ACTIONS
 
   if (
     a.startsWith("ADMIN_G_") ||
@@ -987,25 +1363,57 @@ async function handle(e, x) {
     return adminCatalog(e, c, a);
   }
 
-  if (a.startsWith("S:"))
+  // SETTINGS ACTIONS
+
+  if (a.startsWith("S:")) {
     return changeSettings(
-      e, c, u.id, a, cb.message.message_id
+      e, c, u.id,
+      a, cb.message.message_id
     );
+  }
 
-  if (a.startsWith("G:"))
-    return gameDetails(e, c, u.id, a.slice(2));
+  // GAME ACCOUNT VALIDATION
 
-  if (a.startsWith("GP:"))
-    return gameList(e, c, "ACTIVE", Number(a.slice(3)));
+  if (a.startsWith("VC:")) {
+    return confirmDemoAccount(e, c, a);
+  }
+
+  if (a.startsWith("V:")) {
+    return showGameAccountInput(
+      e, c, a.slice(2)
+    );
+  }
+
+  // GAME CATALOG
+
+  if (a.startsWith("G:")) {
+    return gameDetails(
+      e, c, u.id, a.slice(2)
+    );
+  }
+
+  if (a.startsWith("GP:")) {
+    return gameList(
+      e, c, "ACTIVE",
+      Number(a.slice(3))
+    );
+  }
+
+  // PACKAGE CATALOG
 
   if (a.startsWith("PL:")) {
     const [, gid, page] = a.split(":");
 
-    return packageList(e, c, gid, Number(page));
+    return packageList(
+      e, c, gid, Number(page)
+    );
   }
 
-  if (a.startsWith("P:"))
-    return packageDetails(e, c, u.id, a.slice(2));
+  if (a.startsWith("P:")) {
+    return packageDetails(
+      e, c, u.id, a.slice(2)
+    );
+  }
 
   switch (a) {
     case "HOME":
@@ -1022,7 +1430,9 @@ async function handle(e, x) {
 
     case "ABOUT":
       return send(e, c,
-        `Kavxy V6 ${VERSION}\nSimulation only.`,
+        `Kavxy V6 ${VERSION}\n` +
+        "Simulation only.\n" +
+        "No real payments or game top ups.",
         [back()]
       );
 
@@ -1033,14 +1443,19 @@ async function handle(e, x) {
       return gameMenu(e, c);
 
     case "ADMIN_PACKAGES":
-      return gameList(e, c, "ALL", 0, "PACKAGE");
+      return gameList(
+        e, c, "ALL", 0, "PACKAGE"
+      );
 
     case "ADMIN_DB":
       await q(e, "SELECT 1").first();
 
-      return send(e, c, "🗄 D1 Database: Connected", [
-        back("👑 Admin Panel", "ADMIN_HOME")
-      ]);
+      return send(e, c,
+        "🗄 D1 Database: Connected",
+        [
+          back("👑 Admin Panel", "ADMIN_HOME")
+        ]
+      );
 
     case "ADMIN_CUSTOMERS": {
       const s = await q(e, `
@@ -1061,10 +1476,53 @@ async function handle(e, x) {
         ]
       );
     }
+
+    default:
+      return;
   }
 }
 
+// ========================================
+// VALIDATION SELF TEST
+// ========================================
+
+function validationSelfTest() {
+  try {
+    const tests = [
+      ["123456789 (1234)", true, true],
+      ["123456789 1234", true, true],
+      ["123456789/1234", true, true],
+      ["123456789-1234", true, true],
+      ["၁၂၃၄၅၆၇၈၉ (၁၂၃၄)", true, true],
+      ["123456789", false, true],
+      ["123456789", true, false],
+      ["abc", false, false],
+      ["123456789 (abc)", true, false],
+      ["", true, false]
+    ];
+
+    const passed = tests.every(
+      ([input, required, expected]) =>
+        parseGameAccount(input, required).ok === expected
+    );
+
+    const normalized = parseGameAccount(
+      "၁၂၃၄၅၆၇၈၉ (၁၂၃၄)", true
+    );
+
+    return passed &&
+      normalized.userId === "123456789" &&
+      normalized.serverId === "1234" &&
+      normalized.verificationStatus === "UNVERIFIED";
+
+  } catch {
+    return false;
+  }
+}
+
+// ========================================
 // SYSTEM HEALTH CHECK
+// ========================================
 
 async function health(e) {
   let database = "Connection failed";
@@ -1074,6 +1532,10 @@ async function health(e) {
   let gameSystem = "Not ready";
   let packageSystem = "Not ready";
 
+  const validationSystem =
+    validationSelfTest() ?
+      "Ready" : "Failed";
+
   const configured = !!(
     e.BOT_TOKEN &&
     e.ADMIN_ID &&
@@ -1082,6 +1544,7 @@ async function health(e) {
 
   try {
     await q(e, "SELECT 1").first();
+
     database = "Connected";
 
     await q(e, `
@@ -1124,8 +1587,10 @@ async function health(e) {
 
   if (e.BOT_TOKEN) {
     try {
-      telegram = (await tg(e, "getMe")).is_bot ?
-        "Connected" : "Failed";
+      telegram =
+        (await tg(e, "getMe")).is_bot ?
+          "Connected" : "Failed";
+
     } catch {
       telegram = "Connection failed";
     }
@@ -1139,7 +1604,8 @@ async function health(e) {
       customerSystem,
       settingsSystem,
       gameSystem,
-      packageSystem
+      packageSystem,
+      validationSystem
     ].every(v => v === "Ready");
 
   return Response.json({
@@ -1154,6 +1620,9 @@ async function health(e) {
     settingsSystem,
     gameSystem,
     packageSystem,
+    validationSystem,
+    validationMode: "FORMAT_ONLY",
+    officialGameAPI: "NOT_CONFIGURED",
     mode: "DEMO"
   }, {
     status: success ? 200 : 503,
@@ -1163,14 +1632,17 @@ async function health(e) {
   });
 }
 
+// ========================================
 // CLOUDFLARE WORKER
+// ========================================
 
 export default {
   async fetch(r, e) {
     const p = new URL(r.url).pathname;
 
-    if (p === "/health")
+    if (p === "/health") {
       return health(e);
+    }
 
     if (p === "/webhook") {
       if (r.method !== "POST") {
@@ -1193,7 +1665,9 @@ export default {
       }
 
       try {
-        await handle(e, await r.json());
+        const update = await r.json();
+
+        await handle(e, update);
 
         return new Response("OK");
 
@@ -1209,6 +1683,8 @@ export default {
 
     return e.ASSETS ?
       e.ASSETS.fetch(r) :
-      new Response("Kavxy V6 Cloudflare Online");
+      new Response(
+        "Kavxy V6 Cloudflare Online"
+      );
   }
 };
