@@ -1,6 +1,7 @@
 // KAVXY V6.2.12 - DEMO ONLY
 // PART 1 - CUSTOMER AND VALIDATION
 
+import { localizeTelegram } from "./language.js";
 const VERSION = "6.2.12";
 
 const fields = {
