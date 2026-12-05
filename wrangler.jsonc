@@ -1,10 +1,9 @@
-
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "kavxy-bot",
-  "main": "src/mini.js",
+  "main": "src/v7.js",
   "triggers": {
-  "crons": ["30 15 * * *"]
+    "crons": []
   },
   "compatibility_date": "2026-12-03",
   "compatibility_flags": [
@@ -14,7 +13,8 @@
   "keep_vars": true,
   "assets": {
     "directory": "./public",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
+    "run_worker_first": true
   },
   "d1_databases": [
     {
