@@ -1,7 +1,8 @@
-// KAVXY V7.0.0
-// PART 1 - ORDER REQUEST SYSTEM
+// KAVXY V7.1.0
+// PART 1 - CUSTOMER SYSTEM
 
 import { handleReceipt } from "./receipt.js";
+
 const VERSION = "7.1.0";
 
 const b = (text, callback_data) => ({
@@ -39,6 +40,7 @@ async function tg(e, method, data = {}) {
     const error = new Error(
       j.description || "Telegram API failed"
     );
+
     error.code = j.error_code || r.status;
     throw error;
   }
@@ -58,8 +60,9 @@ async function menu(e, c, text, k, mid) {
         }
       });
     } catch (err) {
-      if (/message is not modified/i.test(err.message))
-        return;
+      if (
+        /message is not modified/i.test(err.message)
+      ) return;
 
       if (err.code !== 400) throw err;
     }
@@ -80,25 +83,41 @@ const STATUS = {
   DECLINED: "ငြင်းပယ်ထားသည်"
 };
 
+// CUSTOMER HOME
+
 async function home(e, c, mid) {
   return menu(e, c,
     "🎮 KAVXY GAME SHOP\n" +
     "━━━━━━━━━━━━━━━━━━\n\n" +
     "မင်္ဂလာပါ။ ကြိုဆိုပါတယ်။\n\n" +
-    "ငွေပေးချေမှုစနစ် မဖွင့်ရသေးပါ။",
+    "သင်လိုအပ်သော ဝန်ဆောင်မှုကို ရွေးချယ်ပါ။",
     [
-      [b("🎮 ဂိမ်းများ", "V7:GAMES")],
-      [b("📦 ကျွန်ုပ်၏အော်ဒါများ", "V7:ORDERS")],
-      [b("🧾 ငွေပေးချေမှု", "V7:PAYMENT")],
-      [b("ℹ️ အကြောင်းအရာ", "V7:ABOUT")]
+      [
+        b("🎮 ဂိမ်းများ", "V7:GAMES")
+      ],
+      [
+        b("📦 ကျွန်ုပ်၏အော်ဒါများ", "V7:ORDERS")
+      ],
+      [
+        b("🧾 ပြေစာမှတ်တမ်း", "R7:LIST")
+      ],
+      [
+        b("💳 ငွေပေးချေမှု", "V7:PAYMENT")
+      ],
+      [
+        b("ℹ️ အကြောင်းအရာ", "V7:ABOUT")
+      ]
     ],
     mid
   );
 }
 
+// GAME LIST
+
 async function games(e, c, mid) {
   const { results } = await q(e, `
-    SELECT id,name FROM games
+    SELECT id,name
+    FROM games
     WHERE active=1
     ORDER BY name
     LIMIT 30
@@ -116,13 +135,16 @@ async function games(e, c, mid) {
   );
 }
 
+// PACKAGE LIST
+
 async function packages(e, c, gid, mid) {
   const { results } = await q(e, `
     SELECT p.id,p.name
     FROM packages p
     JOIN games g ON g.id=p.game_id
     WHERE p.game_id=?
-    AND p.active=1 AND g.active=1
+    AND p.active=1
+    AND g.active=1
     ORDER BY p.name
     LIMIT 30
   `, gid).all();
@@ -151,9 +173,12 @@ async function getPackage(e, id) {
     FROM packages p
     JOIN games g ON g.id=p.game_id
     WHERE p.id=?
-    AND p.active=1 AND g.active=1
+    AND p.active=1
+    AND g.active=1
   `, id).first();
 }
+
+// PACKAGE DETAILS
 
 async function packageView(e,c,id,mid) {
   const p = await getPackage(e,id);
@@ -166,27 +191,38 @@ async function packageView(e,c,id,mid) {
   }
 
   const nonce = crypto.randomUUID()
-    .replace(/-/g,"").slice(0,16);
+    .replace(/-/g,"")
+    .slice(0,16);
 
   const action = `V7:REQ:${id}:${nonce}`;
 
-  if (new TextEncoder().encode(action).length > 64)
+  if (
+    new TextEncoder().encode(action).length > 64
+  ) {
     return menu(e,c,
       "ပက်ကေ့ချ် မရရှိနိုင်ပါ။",
       [back()],mid
     );
+  }
 
   return menu(e,c,
-    `🎮 ${p.game_name}\n` +
-    `💎 ${p.name}\n\n` +
+    "💎 ပက်ကေ့ချ်အချက်အလက်\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `🎮 ဂိမ်း: ${p.game_name}\n` +
+    `💎 Package: ${p.name}\n\n` +
     "အော်ဒါတောင်းဆိုမှု ပေးပို့နိုင်ပါသည်။\n" +
     "ငွေပေးချေရန် မလိုသေးပါ။",
     [
-      [b("📦 အော်ဒါတောင်းဆိုရန်",action)],
+      [
+        b("📦 အော်ဒါတောင်းဆိုရန်",action)
+      ],
       back()
-    ],mid
+    ],
+    mid
   );
 }
+
+// CREATE ORDER REQUEST
 
 async function createRequest(e,c,pid,nonce,mid) {
   if (!/^[a-f0-9]{16}$/.test(nonce))
@@ -196,79 +232,112 @@ async function createRequest(e,c,pid,nonce,mid) {
 
   const r = await q(e, `
     INSERT INTO order_requests
-    (id,customer_id,package_id,
-      game_name,package_name)
+    (
+      id,
+      customer_id,
+      package_id,
+      game_name,
+      package_name
+    )
     SELECT ?,?,p.id,g.name,p.name
     FROM packages p
     JOIN games g ON g.id=p.game_id
     WHERE p.id=?
-      AND p.active=1 AND g.active=1
+      AND p.active=1
+      AND g.active=1
     ON CONFLICT(id) DO NOTHING
   `,id,String(c),pid).run();
 
   const o = await q(e, `
-    SELECT * FROM order_requests
-    WHERE id=? AND customer_id=?
+    SELECT *
+    FROM order_requests
+    WHERE id=?
+    AND customer_id=?
   `,id,String(c)).first();
 
-  if (!o)
+  if (!o) {
     return menu(e,c,
       "တောင်းဆိုမှု မရရှိနိုင်ပါ။",
       [back()],mid
     );
+  }
 
   if (r.meta.changes && e.ADMIN_ID) {
     try {
       await tg(e,"sendMessage",{
         chat_id:e.ADMIN_ID,
         text:
-          "🔔 အော်ဒါတောင်းဆိုမှုအသစ်\n\n" +
-          `အော်ဒါ ID: ${id}\n` +
-          `ဂိမ်း: ${o.game_name}\n` +
-          `Package: ${o.package_name}`,
+          "🔔 အော်ဒါတောင်းဆိုမှုအသစ်\n" +
+          "━━━━━━━━━━━━━━━━━━\n\n" +
+          `📦 အော်ဒါ ID: ${id}\n` +
+          `🎮 ဂိမ်း: ${o.game_name}\n` +
+          `💎 Package: ${o.package_name}`,
         reply_markup:{
-          inline_keyboard:[[
-            b("စစ်ဆေးရန်","V7:A:VIEW:"+id)
-          ]]
+          inline_keyboard:[
+            [
+              b("စစ်ဆေးရန်","V7:A:VIEW:"+id)
+            ]
+          ]
         }
       });
-    } catch {}
+    } catch {
+      console.error("Admin notification failed");
+    }
   }
 
   return menu(e,c,
-    "✅ အော်ဒါတောင်းဆိုမှု လက်ခံရရှိပါပြီ။\n\n" +
-    `အော်ဒါ ID: ${id}\n` +
-    `အခြေအနေ: ${STATUS[o.status]}\n\n` +
+    "✅ အော်ဒါတောင်းဆိုမှု လက်ခံရရှိပါပြီ။\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
+    `📦 အော်ဒါ ID: ${id}\n` +
+    `🎮 ဂိမ်း: ${o.game_name}\n` +
+    `💎 Package: ${o.package_name}\n` +
+    `⏳ အခြေအနေ: ${STATUS[o.status]}\n\n` +
     "ငွေပေးချေမှု မပြုလုပ်ရသေးပါ။",
     [
-      [b("📦 အော်ဒါများ","V7:ORDERS")],
+      [
+        b("📦 အော်ဒါများ","V7:ORDERS")
+      ],
+      [
+        b("🧾 ပြေစာမှတ်တမ်း","R7:LIST")
+      ],
       back()
-    ],mid
+    ],
+    mid
   );
 }
 
+// CUSTOMER ORDER HISTORY
+
 async function myOrders(e,c,mid) {
   const {results} = await q(e,`
-    SELECT * FROM order_requests
+    SELECT *
+    FROM order_requests
     WHERE customer_id=?
     ORDER BY created_at DESC
     LIMIT 10
   `,String(c)).all();
 
   const text = results.map(o =>
-    `${o.id}\n` +
-    `${o.game_name} - ${o.package_name}\n` +
-    `${STATUS[o.status]}`
+    `📦 ${o.id}\n` +
+    `🎮 ${o.game_name}\n` +
+    `💎 ${o.package_name}\n` +
+    `အခြေအနေ: ${STATUS[o.status]}`
   ).join("\n\n");
 
   return menu(e,c,
-    "📦 ကျွန်ုပ်၏အော်ဒါများ\n\n" +
+    "📦 ကျွန်ုပ်၏အော်ဒါများ\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
     (text || "အော်ဒါမရှိသေးပါ။"),
-    [back()],mid
+    [
+      [
+        b("🧾 ပြေစာမှတ်တမ်း","R7:LIST")
+      ],
+      back()
+    ],
+    mid
   );
 }
 
-// KAVXY V7.0.0
 // PART 2 - ADMIN AND WORKER
 
 async function adminMenu(e,c,mid) {
@@ -282,37 +351,65 @@ async function adminMenu(e,c,mid) {
     FROM order_requests
   `).first();
 
+  const receipts = await q(e,`
+    SELECT COUNT(*) AS total,
+      SUM(status='PENDING') AS pending,
+      SUM(status='APPROVED') AS approved,
+      SUM(status='REJECTED') AS rejected
+    FROM receipt_requests
+  `).first();
+
   return menu(e,c,
     "👑 KAVXY ADMIN PANEL\n" +
     "━━━━━━━━━━━━━━━━━━\n\n" +
-    `ဗားရှင်း: ${VERSION}\n` +
+    `ဗားရှင်း: ${VERSION}\n\n` +
+    "📦 အော်ဒါစာရင်း\n" +
     `စုစုပေါင်း: ${s.total}\n` +
     `စစ်ဆေးရန်: ${s.pending||0}\n` +
     `လက်ခံပြီး: ${s.accepted||0}\n` +
-    `ငြင်းပယ်ထားမှု: ${s.declined||0}`,
+    `ငြင်းပယ်ထားမှု: ${s.declined||0}\n\n` +
+    "🧾 ပြေစာစာရင်း\n" +
+    `စုစုပေါင်း: ${receipts.total}\n` +
+    `စစ်ဆေးရန်: ${receipts.pending||0}\n` +
+    `အတည်ပြုပြီး: ${receipts.approved||0}\n` +
+    `ငြင်းပယ်မှု: ${receipts.rejected||0}`,
     [
-      [b("📦 စစ်ဆေးရန်အော်ဒါများ",
-        "V7:A:LIST")],
-      [b("🔄 စာရင်းပြန်စစ်ရန်",
-        "V7:A:HOME")],
+      [
+        b("📦 စစ်ဆေးရန်အော်ဒါများ",
+          "V7:A:LIST")
+      ],
+      [
+        b("🧾 ပြေစာစစ်ဆေးရန်",
+          "R7:ADMIN")
+      ],
+      [
+        b("🔄 စာရင်းပြန်စစ်ရန်",
+          "V7:A:HOME")
+      ],
       back()
-    ],mid
+    ],
+    mid
   );
 }
+
+// ADMIN ORDER LIST
 
 async function adminOrders(e,c,mid) {
   if (!isAdmin(e,c)) return;
 
   const {results} = await q(e,`
-    SELECT * FROM order_requests
+    SELECT *
+    FROM order_requests
     WHERE status='REQUESTED'
     ORDER BY created_at
     LIMIT 20
   `).all();
 
   const k = results.map(o => [
-    b(o.package_name+" - "+o.id,
-      "V7:A:VIEW:"+o.id)
+    b(
+      o.package_name+" - "+o.id,
+      "V7:A:VIEW:"+o.id
+    )
   ]);
 
   k.push([
@@ -327,20 +424,26 @@ async function adminOrders(e,c,mid) {
   );
 }
 
+// ADMIN ORDER VIEW
+
 async function adminView(e,c,id,mid) {
   if (!isAdmin(e,c)) return;
 
   const o = await q(e,`
-    SELECT * FROM order_requests
+    SELECT *
+    FROM order_requests
     WHERE id=?
   `,id).first();
 
-  if (!o)
+  if (!o) {
     return menu(e,c,
       "အော်ဒါရှာမတွေ့ပါ။",
-      [[b("Admin Panel","V7:A:HOME")]],
+      [
+        [b("Admin Panel","V7:A:HOME")]
+      ],
       mid
     );
+  }
 
   const k = [];
 
@@ -356,15 +459,18 @@ async function adminView(e,c,id,mid) {
   ]);
 
   return menu(e,c,
-    "📦 အော်ဒါစစ်ဆေးရန်\n\n" +
+    "📦 အော်ဒါစစ်ဆေးရန်\n" +
+    "━━━━━━━━━━━━━━━━━━\n\n" +
     `ID: ${o.id}\n` +
-    `ဂိမ်း: ${o.game_name}\n` +
-    `Package: ${o.package_name}\n` +
+    `🎮 ဂိမ်း: ${o.game_name}\n` +
+    `💎 Package: ${o.package_name}\n` +
     `အခြေအနေ: ${STATUS[o.status]}\n\n` +
     "ငွေပေးချေမှု မပြုလုပ်ရသေးပါ။",
     k,mid
   );
 }
+
+// ADMIN APPROVAL
 
 async function review(e,c,id,approved,mid) {
   if (!isAdmin(e,c)) return;
@@ -378,30 +484,45 @@ async function review(e,c,id,approved,mid) {
       reviewed_by=?,
       reviewed_at=CURRENT_TIMESTAMP
     WHERE id=?
-      AND status='REQUESTED'
+    AND status='REQUESTED'
   `,next,String(c),id).run();
 
   if (r.meta.changes) {
     const o = await q(e,`
-      SELECT * FROM order_requests
+      SELECT *
+      FROM order_requests
       WHERE id=?
     `,id).first();
 
     const text = approved ?
-      "✅ အော်ဒါတောင်းဆိုမှု အတည်ပြုပါသည်။\n\n" +
-      `အော်ဒါ ID: ${o.id}\n` +
-      `ဂိမ်း: ${o.game_name}\n` +
-      `Package: ${o.package_name}\n\n` +
+      "✅ အော်ဒါတောင်းဆိုမှု အတည်ပြုပါသည်။\n" +
+      "━━━━━━━━━━━━━━━━━━\n\n" +
+      `📦 အော်ဒါ ID: ${o.id}\n` +
+      `🎮 ဂိမ်း: ${o.game_name}\n` +
+      `💎 Package: ${o.package_name}\n\n` +
       "ငွေပေးချေမှု မပြုလုပ်ရသေးပါ။\n\n" +
       "Kavxy Game Shop ကို အသုံးပြုသည့်အတွက် " +
-      "ကျေးဇူးတင်ပါသည်။" :
-      "❌ အော်ဒါတောင်းဆိုမှုကို ငြင်းပယ်ထားပါသည်။\n\n" +
-      `အော်ဒါ ID: ${o.id}`;
+      "ကျေးဇူးတင်ပါသည်။"
+      :
+      "❌ အော်ဒါတောင်းဆိုမှုကို " +
+      "ငြင်းပယ်ထားပါသည်။\n\n" +
+      `📦 အော်ဒါ ID: ${o.id}`;
 
     try {
       await tg(e,"sendMessage",{
         chat_id:o.customer_id,
-        text
+        text,
+        reply_markup:{
+          inline_keyboard:[
+            [
+              b("📦 အော်ဒါများ","V7:ORDERS")
+            ],
+            [
+              b("🧾 ပြေစာမှတ်တမ်း","R7:LIST")
+            ],
+            back()
+          ]
+        }
       });
     } catch {
       console.error("Notification failed");
@@ -414,7 +535,12 @@ async function review(e,c,id,approved,mid) {
 // UPDATE ROUTER
 
 async function handle(e,x) {
-  if (await handleReceipt(e,x,tg)) return;
+
+  // RECEIPT SYSTEM ROUTER
+
+  if (await handleReceipt(e,x,tg)) {
+    return;
+  }
 
   const m = x.message;
 
@@ -426,25 +552,33 @@ async function handle(e,x) {
     const c = m.chat.id;
 
     const blocked = await q(e,`
-      SELECT status FROM customers
+      SELECT status
+      FROM customers
       WHERE user_id=?
     `,String(c)).first();
 
-    if (blocked && blocked.status !== "ACTIVE")
-      return;
+    if (
+      blocked &&
+      blocked.status !== "ACTIVE"
+    ) return;
 
     const command = String(m.text||"")
-      .trim().split(/\s+/)[0].split("@")[0];
+      .trim()
+      .split(/\s+/)[0]
+      .split("@")[0];
 
-    if (command === "/start")
+    if (command === "/start") {
       return home(e,c);
+    }
 
-    if (command === "/orders")
+    if (command === "/orders") {
       return myOrders(e,c);
+    }
 
     if (command === "/admin") {
-      if (isAdmin(e,c))
+      if (isAdmin(e,c)) {
         return adminMenu(e,c);
+      }
 
       return menu(e,c,
         "⛔ ဝင်ရောက်ခွင့်မရှိပါ။",
@@ -454,14 +588,23 @@ async function handle(e,x) {
 
     if (m.photo || m.document) {
       return menu(e,c,
-        "ပြေစာလက်ခံမှု မဖွင့်ရသေးပါ။\n" +
+        "🧾 ပြေစာစနစ်\n\n" +
+        "ခွင့်ပြုထားသော ပြေစာတင်ရန် " +
+        "လမ်းညွှန်ချက်ကိုသာ အသုံးပြုပါ။\n\n" +
         "ကိုယ်ရေးအချက်အလက်များ မပို့ပါနှင့်။",
-        [back()]
+        [
+          [
+            b("🧾 ပြေစာမှတ်တမ်း","R7:LIST")
+          ],
+          back()
+        ]
       );
     }
 
     return;
   }
+
+  // CALLBACK ROUTER
 
   const cb = x.callback_query;
 
@@ -476,24 +619,31 @@ async function handle(e,x) {
   if (
     cb.message?.chat?.type !== "private" ||
     !cb.from ||
-    String(cb.message.chat.id) !== String(cb.from.id)
+    String(cb.message.chat.id) !==
+    String(cb.from.id)
   ) return;
 
   const c = cb.message.chat.id;
   const mid = cb.message.message_id;
 
   const blocked = await q(e,`
-    SELECT status FROM customers
+    SELECT status
+    FROM customers
     WHERE user_id=?
   `,String(c)).first();
 
-  if (blocked && blocked.status !== "ACTIVE")
-    return;
+  if (
+    blocked &&
+    blocked.status !== "ACTIVE"
+  ) return;
 
   const a = String(cb.data||"").split(":");
 
-  if (a[0] !== "V7")
+  if (a[0] !== "V7") {
     return home(e,c,mid);
+  }
+
+  // ADMIN CALLBACKS
 
   if (a[1] === "A") {
     if (!isAdmin(e,c)) return;
@@ -501,18 +651,24 @@ async function handle(e,x) {
     switch(a[2]) {
       case "HOME":
         return adminMenu(e,c,mid);
+
       case "LIST":
         return adminOrders(e,c,mid);
+
       case "VIEW":
         return adminView(e,c,a[3],mid);
+
       case "YES":
         return review(e,c,a[3],true,mid);
+
       case "NO":
         return review(e,c,a[3],false,mid);
     }
 
     return;
   }
+
+  // CUSTOMER CALLBACKS
 
   switch(a[1]) {
     case "HOME":
@@ -537,17 +693,28 @@ async function handle(e,x) {
 
     case "PAYMENT":
       return menu(e,c,
-        "🧾 ငွေပေးချေမှုစနစ်\n\n" +
-        "လက်ရှိ ငွေပေးချေမှုနှင့် " +
-        "ပြေစာတင်ခြင်း မဖွင့်ရသေးပါ။",
-        [back()],mid
+        "💳 ငွေပေးချေမှုစနစ်\n" +
+        "━━━━━━━━━━━━━━━━━━\n\n" +
+        "လက်ရှိ ငွေပေးချေမှုစနစ် " +
+        "မဖွင့်ရသေးပါ။",
+        [
+          [
+            b("🧾 ပြေစာမှတ်တမ်း","R7:LIST")
+          ],
+          back()
+        ],
+        mid
       );
 
     case "ABOUT":
       return menu(e,c,
-        `KAVXY GAME SHOP V${VERSION}\n\n` +
-        "အော်ဒါတောင်းဆိုမှုစနစ်",
-        [back()],mid
+        "🎮 KAVXY GAME SHOP\n" +
+        "━━━━━━━━━━━━━━━━━━\n\n" +
+        `Version: ${VERSION}\n\n` +
+        "အော်ဒါတောင်းဆိုမှုနှင့် " +
+        "ပြေစာစစ်ဆေးမှုစနစ်",
+        [back()],
+        mid
       );
   }
 }
@@ -557,29 +724,51 @@ async function handle(e,x) {
 async function health(e) {
   let database = false;
   let telegram = false;
+  let receiptSystem = false;
 
   try {
     await q(e,`
-      SELECT id,status FROM order_requests LIMIT 1
+      SELECT id,status
+      FROM order_requests
+      LIMIT 1
     `).first();
 
     await q(e,`
-      SELECT id,active FROM games LIMIT 1
+      SELECT id,active
+      FROM games
+      LIMIT 1
     `).first();
 
     await q(e,`
-      SELECT id,game_id,active FROM packages LIMIT 1
+      SELECT id,game_id,active
+      FROM packages
+      LIMIT 1
     `).first();
 
     await q(e,`
-      SELECT user_id,status FROM customers LIMIT 1
+      SELECT user_id,status
+      FROM customers
+      LIMIT 1
     `).first();
 
     database = true;
   } catch {}
 
   try {
-    telegram = !!(await tg(e,"getMe")).is_bot;
+    await q(e,`
+      SELECT id,order_id,status,
+        file_id,file_unique_id
+      FROM receipt_requests
+      LIMIT 1
+    `).first();
+
+    receiptSystem = true;
+  } catch {}
+
+  try {
+    telegram = !!(
+      await tg(e,"getMe")
+    ).is_bot;
   } catch {}
 
   const configured = !!(
@@ -589,20 +778,48 @@ async function health(e) {
   );
 
   const success =
-    database && telegram && configured;
+    database &&
+    telegram &&
+    receiptSystem &&
+    configured;
 
   return Response.json({
     success,
+    project:"Kavxy",
     version:VERSION,
-    database:database?"Connected":"Failed",
-    telegram:telegram?"Connected":"Failed",
-    orderRequests:database?"Ready":"Not ready",
+    platform:"Cloudflare Workers",
+
+    database:
+      database?"Connected":"Failed",
+
+    telegram:
+      telegram?"Connected":"Failed",
+
+    orderRequests:
+      database?"Ready":"Not ready",
+
+    receiptSystem:
+      receiptSystem?"Ready":"Not ready",
+
+    receiptUpload:
+      receiptSystem &&
+      e.RECEIPT_UPLOAD_ENABLED === "true"
+        ? "ENABLED"
+        : "DISABLED",
+
+    adminReview:
+      receiptSystem && configured
+        ? "Ready"
+        : "Not ready",
+
     paymentSystem:"DISABLED",
-    receiptUpload:"DISABLED",
     mode:"PRE_LAUNCH"
+
   },{
     status:success?200:503,
-    headers:{"Cache-Control":"no-store"}
+    headers:{
+      "Cache-Control":"no-store"
+    }
   });
 }
 
@@ -610,16 +827,21 @@ async function health(e) {
 
 export default {
   async fetch(request,e) {
-    const path = new URL(request.url).pathname;
+    const path = new URL(request.url)
+      .pathname;
 
-    if (path === "/health")
+    if (path === "/health") {
       return health(e);
+    }
 
     if (path === "/webhook") {
-      if (request.method !== "POST")
+
+      if (request.method !== "POST") {
         return new Response(
-          "Method Not Allowed",{status:405}
+          "Method Not Allowed",
+          {status:405}
         );
+      }
 
       if (
         !e.WEBHOOK_SECRET ||
@@ -628,30 +850,44 @@ export default {
         ) !== e.WEBHOOK_SECRET
       ) {
         return new Response(
-          "Forbidden",{status:403}
+          "Forbidden",
+          {status:403}
         );
       }
 
       try {
-        await handle(e,await request.json());
+        await handle(
+          e,
+          await request.json()
+        );
+
         return new Response("OK");
+
       } catch {
-        console.error("V7 processing failed");
+        console.error(
+          "V7.1 processing failed"
+        );
+
         return new Response(
-          "Processing failed",{status:500}
+          "Processing failed",
+          {status:500}
         );
       }
     }
 
     return new Response(
-      "Kavxy Game Shop - Payment unavailable",
-      {status:503}
+      "Kavxy Game Shop V7.1.0",
+      {
+        status:503,
+        headers:{
+          "Cache-Control":"no-store"
+        }
+      }
     );
   },
 
   async scheduled() {
-    // Previous demo reports disabled.
+    // Scheduled reports disabled.
   }
 };
 
-// END OF V7.0.0
