@@ -2,7 +2,7 @@
 // PART 1
 
 import legacy from "./index.js";
-
+import { localizeTelegram } from "./language.js";
 const VERSION = "6.2.17";
 
 const b = (text, callback_data) => ({
@@ -28,8 +28,8 @@ function q(e, sql, ...v) {
 }
 
 async function tg(e, method, data = {}) {
+  data = await localizeTelegram(e, method, data);
   if (e.NAV_TELEGRAM) return e.NAV_TELEGRAM(method, data);
-  const r = await fetch(
     `https://api.telegram.org/bot${e.BOT_TOKEN}/${method}`,
     {
       method: "POST",
