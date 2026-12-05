@@ -1,7 +1,8 @@
 // KAVXY V7.0.0
 // PART 1 - ORDER REQUEST SYSTEM
 
-const VERSION = "7.0.0";
+import { handleReceipt } from "./receipt.js";
+const VERSION = "7.1.0";
 
 const b = (text, callback_data) => ({
   text, callback_data
@@ -413,6 +414,8 @@ async function review(e,c,id,approved,mid) {
 // UPDATE ROUTER
 
 async function handle(e,x) {
+  if (await handleReceipt(e,x,tg)) return;
+
   const m = x.message;
 
   if (
