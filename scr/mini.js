@@ -4,7 +4,7 @@
 
 import legacy from "./v63.js";
 
-const VERSION="6.4.0";
+const VERSION="6.4.1";
 const encoder=new TextEncoder();
 
 function json(data,status=200){
